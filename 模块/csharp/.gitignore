@@ -1,0 +1,6 @@
+bin/
+obj/
+授权/
+*.user
+*.suo
+.vs/

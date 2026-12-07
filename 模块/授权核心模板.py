@@ -1,0 +1,371 @@
+# -*- coding: utf-8 -*-
+"""授权核心：产品信息、设备、授权状态、门口窗口。
+
+启动器（启动器.py）和授权查看器（授权查看.pyw）共用这一份：
+    - 公钥只在这里写死一次（打包时替换 PUBLIC_KEY_PEM）；
+    - 产品名以厂家签名的"产品声明"为准；
+    - 授权的验签/机器绑定/产品校验都由 licensing.Device 完成。
+"""
+import json
+import os
+import sys
+import time
+import tkinter as tk
+from tkinter import messagebox
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+# 原则：只操作自己所在目录里的东西，绝不向上翻别人的文件夹。
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+from licensing import Device  # noqa: E402
+from licensing import token as tokenlib  # noqa: E402
+
+
+def enable_dpi_awareness():
+    """Windows 高 DPI 下让窗口坐标和实际像素一致，避免界面被截断。"""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:
+        pass
+
+
+enable_dpi_awareness()
+
+CONFIG_PATH = os.path.join(HERE, "配置.json")
+MODULE_DIR = os.path.join(HERE, "mod")
+
+# 信任锚：公钥在打包时写死进这份源码，不再作为单独的 公钥.pem 文件发布。
+PUBLIC_KEY_PEM = None
+
+
+def _load_json(path, what):
+    if not os.path.exists(path):
+        messagebox.showerror("缺少文件", "构建目录里没有 %s。\n请重新加壳。\n\n%s"
+                             % (what, path))
+        raise SystemExit(1)
+    with open(path, "r", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+CONFIG = _load_json(CONFIG_PATH, "配置.json")
+PRODUCT = CONFIG.get("product", "sandbox")
+TITLE = CONFIG.get("title") or PRODUCT
+
+# 名字以厂家签名的"产品声明"为准；声明缺失/验不过才退回配置里的标题
+CERTIFICATE = CONFIG.get("certificate")
+if CERTIFICATE:
+    try:
+        claims = tokenlib.verify_statement(CERTIFICATE, PUBLIC_KEY_PEM)
+        if claims.get("prod") == PRODUCT and claims.get("title"):
+            TITLE = str(claims["title"])
+    except tokenlib.LicenseError:
+        pass
+
+DATA_DIR = os.path.join(HERE, "授权", PRODUCT)
+DEVICE = Device(PRODUCT, PUBLIC_KEY_PEM, root=DATA_DIR)
+
+
+def format_date(timestamp):
+    return time.strftime("%Y-%m-%d", time.localtime(timestamp))
+
+
+def refresh_identity_file():
+    """每次启动都把身份码刷新一份：里面带着"现在有哪些功能、各到什么时候"。"""
+    try:
+        identity = DEVICE.request_code()
+        os.makedirs(DATA_DIR, exist_ok=True)
+        with open(os.path.join(DATA_DIR, "身份码.txt"), "w", encoding="utf-8") as handle:
+            handle.write(identity)
+    except Exception:
+        pass
+
+
+# --------------------------------------------------------------------------- #
+# 状态 / 功能
+# --------------------------------------------------------------------------- #
+def feature_codes():
+    """程序里实际带了的收费功能代号：core + mod/*.bin。"""
+    codes = ["core"]
+    if os.path.isdir(MODULE_DIR):
+        for name in sorted(os.listdir(MODULE_DIR)):
+            if name.endswith(".bin") and name[:-4] not in ("main", "core"):
+                codes.append(name[:-4])
+    return codes
+
+
+def feature_rows(status):
+    """每个功能的状态：已开通（剩 N 天）/ 已过期 / 未开通。"""
+    rows = []
+    entitlement = status.get("entitlement") if status.get("ok") else None
+    entitled = {name for name in entitlement.features if name != "core"} if entitlement else set()
+    available = set(feature_codes()) - {"core"}
+    codes = sorted(available | entitled)
+    now = time.time()
+    for code in codes:
+        if entitlement and code in entitled:
+            if code not in available:
+                rows.append({"code": code, "state": "retired", "text": "已下线"})
+                continue
+            expiry = int(entitlement.feature_expiry(code) or entitlement.expires_at)
+            if expiry <= now:
+                rows.append({"code": code, "state": "expired",
+                             "text": "已过期（%s）" % format_date(expiry)})
+            elif expiry - now > 20 * 365 * 86400:
+                rows.append({"code": code, "state": "ok", "text": "长期有效"})
+            else:
+                days = max(1, int((expiry - now + 86399) // 86400))
+                rows.append({"code": code, "state": "ok",
+                             "text": "剩 %d 天（%s 到期）" % (days, format_date(expiry))})
+        else:
+            rows.append({"code": code, "state": "missing", "text": "未开通"})
+    return rows
+
+
+def status_line(status):
+    if not status.get("ok"):
+        return "未激活：%s" % status.get("message", "")
+    entitlement = status["entitlement"]
+    kind = "试用" if entitlement.is_trial else "正式"
+    if entitlement.is_permanent():
+        return "已激活（%s授权，长期有效）" % kind
+    return "已激活（%s授权）｜整份授权 %s 到期" % (
+        kind, format_date(entitlement.expires_at))
+
+
+def _paid_features(entitlement):
+    """core 是免费基础功能，不在授权列表里展示。"""
+    return [name for name in entitlement.features if name != "core"]
+
+
+def describe_entitlement(entitlement):
+    names = _paid_features(entitlement)
+    lines = ["功能：%s" % ("、".join(names) if names else "（无收费功能）"), ""]
+    now = time.time()
+    for name in names:
+        expiry = entitlement.feature_expiry(name)
+        if expiry is None:
+            lines.append("  %s：未包含" % name)
+            continue
+        if not entitlement.has(name):
+            lines.append("  %s：已过期" % name)
+            continue
+        if expiry - now > 20 * 365 * 86400:
+            lines.append("  %s：永久" % name)
+        else:
+            days = max(0, int((expiry - now + 86399) // 86400))
+            lines.append("  %s：%d 天" % (name, days))
+    lines.append("")
+    lines.append("序列号：%s" % entitlement.serial)
+    return "\n".join(lines)
+
+
+STATE_COLORS = {"ok": "#0a5a0a", "expired": "#b00000",
+                "missing": "#777777", "retired": "#8a5a00"}
+
+
+# --------------------------------------------------------------------------- #
+# 门口：没激活时用
+# --------------------------------------------------------------------------- #
+def gate_window(status):
+    """没激活时的窗口。返回 True 表示继续进程序。"""
+    refresh_identity_file()
+    identity = DEVICE.request_code()
+
+    result = {"go": False}
+    root = tk.Tk()
+    root.title("%s - 激活" % TITLE)
+    root.minsize(560, 460)
+
+    tk.Label(root, text="%s 还没有激活" % TITLE,
+             font=("Microsoft YaHei", 15, "bold")).pack(pady=(16, 2))
+    tk.Label(root, text="免费功能可以直接体验；收费功能需要授权码。",
+             fg="#555").pack()
+
+    box = tk.Frame(root)
+    box.pack(fill="both", expand=True, padx=18, pady=10)
+
+    tk.Label(box, text="身份码（复制这一串发给厂商）：", anchor="w").pack(fill="x")
+    identity_text = tk.Text(box, height=5, wrap="char", font=("Consolas", 9))
+    identity_text.insert("1.0", identity)
+    identity_text.configure(state="disabled")
+    identity_text.pack(fill="x", pady=(4, 6))
+
+    def copy_identity():
+        root.clipboard_clear()
+        root.clipboard_append(identity)
+        messagebox.showinfo("已复制", "身份码已经复制到剪贴板。", parent=root)
+
+    tk.Button(box, text="复制身份码", command=copy_identity).pack(anchor="e")
+
+    tk.Label(box, text="粘贴授权码：", anchor="w").pack(fill="x", pady=(12, 0))
+    code_text = tk.Text(box, height=6, wrap="char", font=("Consolas", 9))
+    code_text.pack(fill="x", pady=(4, 6))
+
+    def paste_token():
+        try:
+            text = root.clipboard_get()
+        except tk.TclError:
+            hint.configure(text="剪贴板里没有文本。")
+            return
+        code_text.delete("1.0", "end")
+        code_text.insert("1.0", text.strip())
+        hint.configure(text="已粘贴授权码。")
+
+    tk.Button(box, text="粘贴", command=paste_token).pack(anchor="e")
+
+    hint = tk.Label(box, text=str(status.get("message", "")), fg="#b00000", anchor="w")
+    hint.pack(fill="x")
+
+    buttons = tk.Frame(root)
+    buttons.pack(fill="x", padx=18, pady=(0, 16))
+
+    def try_activate():
+        code = code_text.get("1.0", "end").strip()
+        if not code:
+            hint.configure(text="先把授权码粘贴进来。")
+            return
+        try:
+            entitlement = DEVICE.activate(code)
+        except tokenlib.LicenseError as error:
+            hint.configure(text="激活失败：%s" % error)
+            return
+        messagebox.showinfo("激活成功", describe_entitlement(entitlement),
+                            parent=root)
+        result["go"] = True
+        root.destroy()
+
+    def try_free():
+        result["go"] = True
+        root.destroy()
+
+    def quit_app():
+        result["go"] = False
+        root.destroy()
+
+    tk.Button(buttons, text="激活", width=12, command=try_activate).pack(side="left")
+    tk.Button(buttons, text="不激活，只体验免费功能", width=24,
+              command=try_free).pack(side="left", padx=10)
+    tk.Button(buttons, text="退出", width=10, command=quit_app).pack(side="right")
+
+    root.protocol("WM_DELETE_WINDOW", quit_app)
+    root.update_idletasks()
+    width = min(max(root.winfo_reqwidth(), 620), root.winfo_screenwidth() - 80)
+    height = min(max(root.winfo_reqheight(), 560), root.winfo_screenheight() - 80)
+    root.geometry("%dx%d+40+40" % (width, height))
+    root.mainloop()
+    return result["go"]
+
+
+# --------------------------------------------------------------------------- #
+# 授权状态窗口：已激活后随时查看 / 继续激活
+# --------------------------------------------------------------------------- #
+def license_window():
+    """查看授权状态、复制身份码、粘贴新授权码。
+
+    激活成功后提示"重启主程序"，窗口本身不负责启动业务。
+    """
+    refresh_identity_file()
+    identity = DEVICE.request_code()
+
+    root = tk.Tk()
+    root.title("%s - 授权状态" % TITLE)
+    root.minsize(560, 480)
+
+    tk.Label(root, text=TITLE, font=("Microsoft YaHei", 15, "bold")).pack(pady=(16, 2))
+    info = tk.Label(root, text="", fg="#333", anchor="w", justify="left")
+    info.pack(fill="x", padx=18)
+
+    featurebox = tk.LabelFrame(root, text="功能", padx=8, pady=6)
+    featurebox.pack(fill="both", expand=True, padx=18, pady=(8, 6))
+
+    def refresh():
+        status = DEVICE.status()
+        info.configure(text=status_line(status))
+        for child in featurebox.winfo_children():
+            child.destroy()
+        rows = feature_rows(status)
+        for row in rows:
+            line = tk.Frame(featurebox)
+            line.pack(fill="x", pady=1)
+            tk.Label(line, text=row["code"], width=12, anchor="w").pack(side="left")
+            tk.Label(line, text=row["text"], fg=STATE_COLORS[row["state"]],
+                     anchor="w").pack(side="left")
+        if any(row["state"] == "missing" for row in rows):
+            tk.Label(featurebox,
+                     text="如需开通这些功能，把下面的身份码发给厂家。",
+                     fg="#666", anchor="w").pack(fill="x", pady=(6, 0))
+        if any(row["state"] == "retired" for row in rows):
+            tk.Label(featurebox,
+                     text="已下线：新版本里已经没有这个功能，授权到期后自然失效。",
+                     fg="#8a5a00", anchor="w").pack(fill="x", pady=(2, 0))
+
+    refresh()
+
+    box = tk.Frame(root)
+    box.pack(fill="both", expand=True, padx=18, pady=(0, 6))
+    tk.Label(box, text="身份码（要加买功能，把这一串发给厂商）：", anchor="w").pack(fill="x")
+    identity_text = tk.Text(box, height=4, wrap="char", font=("Consolas", 9))
+    identity_text.insert("1.0", identity)
+    identity_text.configure(state="disabled")
+    identity_text.pack(fill="x", pady=(4, 4))
+
+    def copy_identity():
+        root.clipboard_clear()
+        root.clipboard_append(identity)
+        messagebox.showinfo("已复制", "身份码已经复制到剪贴板。", parent=root)
+
+    tk.Button(box, text="复制身份码", command=copy_identity).pack(anchor="e")
+
+    tk.Label(box, text="粘贴新的授权码：", anchor="w").pack(fill="x", pady=(10, 0))
+    code_text = tk.Text(box, height=5, wrap="char", font=("Consolas", 9))
+    code_text.pack(fill="x", pady=(4, 4))
+
+    hint = tk.Label(box, text="", fg="#b00000", anchor="w")
+    hint.pack(fill="x")
+
+    def paste_token():
+        try:
+            text = root.clipboard_get()
+        except tk.TclError:
+            hint.configure(text="剪贴板里没有文本。")
+            return
+        code_text.delete("1.0", "end")
+        code_text.insert("1.0", text.strip())
+        hint.configure(text="已粘贴授权码。")
+
+    tk.Button(box, text="粘贴", command=paste_token).pack(anchor="e")
+
+    buttons = tk.Frame(root)
+    buttons.pack(fill="x", padx=18, pady=(0, 14))
+
+    def try_activate():
+        code = code_text.get("1.0", "end").strip()
+        if not code:
+            hint.configure(text="先把授权码粘贴进来。")
+            return
+        try:
+            entitlement = DEVICE.activate(code)
+        except tokenlib.LicenseError as error:
+            hint.configure(text="激活失败：%s" % error)
+            return
+        hint.configure(text="")
+        code_text.delete("1.0", "end")
+        messagebox.showinfo(
+            "激活成功",
+            describe_entitlement(entitlement) + "\n\n请重启主程序后生效。",
+            parent=root)
+        refresh()
+
+    tk.Button(buttons, text="激活", width=12, command=try_activate).pack(side="left")
+    tk.Button(buttons, text="关闭", width=10, command=root.destroy).pack(side="right")
+
+    root.protocol("WM_DELETE_WINDOW", root.destroy)
+    root.update_idletasks()
+    width = min(max(root.winfo_reqwidth(), 620), root.winfo_screenwidth() - 80)
+    height = min(max(root.winfo_reqheight(), 600), root.winfo_screenheight() - 80)
+    root.geometry("%dx%d+40+40" % (width, height))
+    root.mainloop()
