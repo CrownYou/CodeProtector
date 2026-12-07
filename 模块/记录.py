@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """发证数据库：每次签发记一条，一机一码授权工具里可以直接写 SQL 增删改查。
 
-数据库是普通 SQLite 文件：工具/发证记录.db
+数据库是普通 SQLite 文件：发证记录.db
 两张表：
     licenses          每张授权一行（序列号、产品、客户、签发/到期、整段授权码）
     license_features  每张授权的每个功能一行（功能、天数、到期时间）
@@ -13,7 +13,7 @@ import random
 import sqlite3
 import time
 
-MODULE_DIR = os.path.dirname(os.path.abspath(__file__))   # 工具/模块
+MODULE_DIR = os.path.dirname(os.path.abspath(__file__))   # 模块
 TOOL_DIR = os.path.dirname(MODULE_DIR)                    # 工具
 DB_PATH = os.path.join(TOOL_DIR, "发证记录.db")
 

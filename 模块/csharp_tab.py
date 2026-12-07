@@ -14,6 +14,7 @@ import csharp_pack
 import 产品登记
 import alias_ui
 import key_password_ui
+import support_qr
 from busy import BusyIndicator
 from licensing import Issuer
 
@@ -161,7 +162,7 @@ class AppInfoDialog(tk.Toplevel):
     def _icon_hint(self):
         return ("没有选择时使用默认测试图标。\n"
                 "支持 .ico，建议包含 256×256、48×48、32×32、16×16。\n"
-                "图标会复制到 工具/图标/<产品标识>/app.ico；\n"
+                "图标会复制到 图标/<产品标识>/app.ico；\n"
                 "产品登记只保存相对路径，整个工具文件夹移动后仍然有效。")
 
     def _on_icon_changed(self, *_args):
@@ -848,6 +849,25 @@ class SettingsTab(ttk.Frame):
             maintenance,
             text="可选择清理构建产物、授权、数据库、密钥、产品登记、图标和测试示例。",
             foreground="#666", justify="left").pack(anchor="w", pady=(8, 0))
+
+        support = ttk.LabelFrame(self, text="支持作者", padding=12)
+        support.pack(fill="x", pady=(12, 0))
+        support_text = (
+            "如果这个工具帮你节省了时间，欢迎请作者喝杯咖啡。\n"
+            "你的支持会用于持续维护、文档和示例更新。\n"
+            "赞赏完全自愿，不影响软件功能和授权。")
+        ttk.Label(support, text=support_text, justify="left",
+                  wraplength=520).pack(side="left", anchor="n")
+        try:
+            from PIL import Image, ImageTk
+            image = support_qr.load_support_image()
+            image.thumbnail((260, 300))
+            self.support_photo = ImageTk.PhotoImage(image)
+            ttk.Label(support, image=self.support_photo).pack(
+                side="right", padx=(18, 0))
+        except Exception as error:
+            ttk.Label(support, text="收款码加载失败：%s" % error,
+                      foreground="#b00000").pack(side="right", padx=(18, 0))
 
     def _factory_reset(self):
         import factory_reset

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """一机一码授权工具（GUI）：加壳 + 发证。
 
-    python 工具/一机一码授权工具.py
+    python 一机一码授权工具.py
 
 两个页签：
     ① 加壳：选主程序 → 扫描收费功能 → 可手动增删 → 选私钥 → 生成构建目录
@@ -88,9 +88,9 @@ def _install_dialog_guards():
 
 _install_dialog_guards()
 MODULE_DIR = os.path.join(TOOL_DIR, "模块")
-SANDBOX_DIR = os.path.dirname(TOOL_DIR)
-PROJECT_ROOT = os.path.dirname(SANDBOX_DIR)
-sys.path.insert(0, PROJECT_ROOT)      # 兜底：项目根也有 licensing
+SANDBOX_DIR = TOOL_DIR
+PROJECT_ROOT = TOOL_DIR
+sys.path.insert(0, PROJECT_ROOT)      # 项目根目录
 sys.path.insert(0, MODULE_DIR)        # 模块/licensing + 打包/发证/密钥
 
 import 产品登记  # noqa: E402

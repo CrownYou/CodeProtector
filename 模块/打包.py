@@ -16,10 +16,10 @@ import shutil
 import sys
 import time
 
-MODULE_DIR = os.path.dirname(os.path.abspath(__file__))   # 工具/模块
+MODULE_DIR = os.path.dirname(os.path.abspath(__file__))   # 模块
 TOOL_DIR = os.path.dirname(MODULE_DIR)                    # 工具
-SANDBOX_DIR = os.path.dirname(TOOL_DIR)
-PROJECT_ROOT = os.path.dirname(SANDBOX_DIR)
+SANDBOX_DIR = TOOL_DIR
+PROJECT_ROOT = TOOL_DIR
 sys.path.insert(0, PROJECT_ROOT)      # 兜底：项目根也有 licensing
 sys.path.insert(0, MODULE_DIR)        # 模块/licensing + 密钥/产品登记
 
@@ -350,7 +350,7 @@ def build(main_path, features, name, build_dir, issuer, private_path,
         shutil.copytree(library_src, library_dst,
                         ignore=shutil.ignore_patterns("__pycache__"))
     else:
-        print("  警告：找不到 工具/模块/licensing，构建目录将无法独立运行。")
+        print("  警告：找不到 模块/licensing，构建目录将无法独立运行。")
 
     print()
     print("产品名称：%s" % name)

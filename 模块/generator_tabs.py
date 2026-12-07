@@ -184,8 +184,8 @@ class PythonSampleTab(GeneratorTabBase):
     BUTTON = "生成示例程序"
 
     def __init__(self, master):
-        project_root = os.path.dirname(os.path.dirname(os.path.dirname(
-            os.path.abspath(__file__))))
+        project_root = os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__)))
         default = os.path.join(project_root, "Python示例")
         os.makedirs(default, exist_ok=True)
         super().__init__(master, default, 示例.preset_names()[0],
@@ -227,8 +227,8 @@ class CSharpSampleTab(GeneratorTabBase):
     BUTTON = "生成示例程序"
 
     def __init__(self, master):
-        project_root = os.path.dirname(os.path.dirname(os.path.dirname(
-            os.path.abspath(__file__))))
+        project_root = os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__)))
         default = os.path.join(project_root, "CSharp示例")
         os.makedirs(default, exist_ok=True)
         super().__init__(master, default, csharp_sample.DEFAULT_NAME,

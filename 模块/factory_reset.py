@@ -5,9 +5,9 @@ import sys
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-# 工具/模块/factory_reset.py -> 项目根
-_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
-    os.path.abspath(__file__))))
+# 模块/factory_reset.py -> 项目根
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__)))
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 

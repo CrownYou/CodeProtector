@@ -905,7 +905,7 @@ dotnet run --project "@@NAME@@/@@NAME@@.csproj"
 | `配置.json` | 由加壳工具生成，手改会校验失败 |
 | `dll/*.dll.bin` | 加密数据，改了无法解密 |
 | `授权/license.dat` | 客户机器授权状态 |
-| `工具/模块/csharp/License.*` | 工具运行时；业务程序不应改 |
+| `模块/csharp/License.*` | 工具运行时；业务程序不应改 |
 
 ### 12.4 验收命令
 

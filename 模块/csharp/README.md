@@ -32,7 +32,7 @@ OneCode.CSharp.sln  核心库解决方案
 
 ```powershell
 # 工具运行时（Core / WinForms / Launcher）
-dotnet build 工具/模块/csharp/OneCode.CSharp.sln
+dotnet build 模块/csharp/OneCode.CSharp.sln
 
 # 被加壳示例程序（独立，不需要工具源码也能编译）
 dotnet build CSharp示例/DemoApp/DemoApp.csproj
@@ -40,7 +40,7 @@ dotnet build CSharp示例/DemoApp/DemoApp.csproj
 
 ## 通用壳：怎么加壳
 
-1. 打开 `工具/一机一码授权工具.py`，切到「⑥ 设置」→「给 C# 加壳」；
+1. 打开 `一机一码授权工具.py`，切到「⑥ 设置」→「给 C# 加壳」；
 2. 选 C# 项目 `.csproj` 或已经 publish 的目录；
 3. 产品名称 = 主程序集名称（例如 `DemoApp`）；
 4. 私钥：`<产品名称>_private.pem`，没有就点「生成新密钥」；

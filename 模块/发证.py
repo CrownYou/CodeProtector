@@ -10,10 +10,10 @@ import re
 import sys
 import time
 
-MODULE_DIR = os.path.dirname(os.path.abspath(__file__))   # 工具/模块
+MODULE_DIR = os.path.dirname(os.path.abspath(__file__))   # 模块
 TOOL_DIR = os.path.dirname(MODULE_DIR)                    # 工具
-SANDBOX_DIR = os.path.dirname(TOOL_DIR)
-PROJECT_ROOT = os.path.dirname(SANDBOX_DIR)
+SANDBOX_DIR = TOOL_DIR
+PROJECT_ROOT = TOOL_DIR
 sys.path.insert(0, PROJECT_ROOT)      # 兜底：项目根也有 licensing
 sys.path.insert(0, MODULE_DIR)        # 模块/licensing（库副本）+ 密钥/产品登记
 

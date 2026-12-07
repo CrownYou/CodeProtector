@@ -4,7 +4,7 @@
 产品标识是"产品名称的哈希"（打包时自动算），人不用记；这里存下它和名称的对应关系，
 发证时就能按名称显示、按标识查功能。
 
-登记表放在 工具/产品登记.json，长这样：
+登记表放在 产品登记.json，长这样：
 
     {
       "p3f9a1c2b4d5": {
@@ -20,7 +20,7 @@ import json
 import os
 import time
 
-MODULE_DIR = os.path.dirname(os.path.abspath(__file__))   # 工具/模块
+MODULE_DIR = os.path.dirname(os.path.abspath(__file__))   # 模块
 TOOL_DIR = os.path.dirname(MODULE_DIR)                    # 工具
 REGISTRY = os.path.join(TOOL_DIR, "产品登记.json")
 

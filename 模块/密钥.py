@@ -10,7 +10,7 @@
 一个产品只需要一个文件：
     <产品名称>_private.pem    签名私钥（内容密钥由它确定性推导，不再单独存文件）
 公钥 <产品名称>_public.pem 可有可无（没有就从私钥推）。
-密钥放在 工具/密钥/<产品名称>/ 下，文件名带产品名称，读写目录时一眼就能认出来。
+密钥放在 密钥/<产品名称>/ 下，文件名带产品名称，读写目录时一眼就能认出来。
 """
 import getpass
 import hashlib
@@ -24,7 +24,7 @@ from cryptography.hazmat.primitives import serialization
 
 from licensing import Issuer, token as tokenlib
 
-MODULE_DIR = os.path.dirname(os.path.abspath(__file__))   # 工具/模块
+MODULE_DIR = os.path.dirname(os.path.abspath(__file__))   # 模块
 TOOL_DIR = os.path.dirname(MODULE_DIR)                    # 工具（放密钥和记录）
 KEYS_ROOT = os.path.join(TOOL_DIR, "密钥")
 PUBLIC_BINDING_FILE = os.path.join(TOOL_DIR, "公钥绑定.json")
@@ -121,7 +121,7 @@ def safe_name(name):
 
 
 def keys_dir(name):
-    """这个产品默认的密钥目录：工具/密钥/<产品名称>/。"""
+    """这个产品默认的密钥目录：密钥/<产品名称>/。"""
     return os.path.join(KEYS_ROOT, safe_name(name))
 
 
@@ -246,7 +246,7 @@ def regenerate_keys(name, password=None):
 
 
 def remember_public(name, issuer):
-    """把公钥写到 工具/密钥/<名称>/<名称>_public.pem，返回路径。"""
+    """把公钥写到 密钥/<名称>/<名称>_public.pem，返回路径。"""
     path = public_pem_path(name)
     os.makedirs(keys_dir(name), exist_ok=True)
     with open(path, "wb") as handle:
