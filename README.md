@@ -81,12 +81,12 @@
 |---|---|
 | 操作系统 | Windows 10/11（用到 DPAPI 加密本机授权状态） |
 | Python | 3.9（当前开发环境） |
-| 第三方库 | `cryptography`（签名/加密）、`openpyxl`（导出 Excel）、`Pillow`（支持作者图片/图标预览）、`tkinterdnd2`（拖拽路径，可选） |
+| 第三方库 | `cryptography==39.0.1`（签名/加密）、`openpyxl==3.1.5`（导出 Excel）、`Pillow==10.4.0`（支持作者图片/图标预览）、`tkinterdnd2==0.7.0`（拖拽路径，可选） |
 | 标准库 | `tkinter`、`sqlite3` 等，无需安装 |
 | .NET SDK | 仅 C# 加壳需要 .NET 10 SDK；最终客户运行启动器不需要 |
 
 ```powershell
-python -m pip install cryptography openpyxl Pillow tkinterdnd2
+python -m pip install cryptography==39.0.1 openpyxl==3.1.5 Pillow==10.4.0 tkinterdnd2==0.7.0
 
 # 检查 Python 和依赖
 python --version
@@ -95,6 +95,9 @@ python -c "import cryptography, openpyxl, PIL; print('Python 依赖 OK')"
 # 如果要给 C# 程序加壳，再检查 .NET SDK
 dotnet --list-sdks
 ```
+
+- 以上版本是当前开发和 PyInstaller 打包验证过的组合，建议保持一致；
+- 升级 `cryptography`、`Pillow` 等大版本前，先重新跑一遍加壳/激活测试。
 
 - `tkinterdnd2` 没装也能用：路径输入框还支持手输和"浏览…"，只是不能拖拽。
 - 程序会自动开启 Windows 高 DPI 适配，175% 缩放下按钮不会被截断。
@@ -160,7 +163,7 @@ licensing/           授权库副本
 ### 0) 环境配置（只需一次）
 
 ```powershell
-python -m pip install cryptography openpyxl Pillow tkinterdnd2
+python -m pip install cryptography==39.0.1 openpyxl==3.1.5 Pillow==10.4.0 tkinterdnd2==0.7.0
 python --version
 dotnet --list-sdks    # 只加 Python 壳可以跳过
 ```
