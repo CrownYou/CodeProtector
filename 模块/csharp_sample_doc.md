@@ -82,6 +82,8 @@ dotnet run --project "@@NAME@@/@@NAME@@.csproj"
     @@NAME@@.csproj      主工程；WinExe；AssemblyName = @@NAME@@
     Program.cs           进程入口；启动 MainForm
     MainForm.cs          业务主窗体；免费按钮 + 收费按钮 + 日志
+Free<名称>.cs        单个免费功能，单独文件，编译进主程序
+lib/UI.cs            免费/收费功能共用的界面渲染
 @@FEATURE_TREE@@
   说明.txt               生成时给开发者看的简短步骤
   开发文档.md            本文档
@@ -110,6 +112,9 @@ dotnet run --project "@@NAME@@/@@NAME@@.csproj"
 | `@@NAME@@/@@NAME@@.csproj` | 定义主程序集、目标框架、WinForms、功能工程引用 | 开发者维护 |
 | `@@NAME@@/Program.cs` | 进程入口；初始化 WinForms；创建主窗体 | 开发者维护 |
 | `@@NAME@@/MainForm.cs` | 所有免费/收费按钮和业务界面 | 开发者主要改这里 |
+| `@@NAME@@/Free<名称>.cs` | 单个免费功能，单独文件，编译进主程序 | 开发者 |
+| `@@NAME@@/lib/UI.cs` | 免费/收费功能共用的界面渲染 | 开发者 |
+| `@@NAME@@/ShellApi.cs` | 通过反射访问启动器的授权状态接口 | 生成器生成，可参考/复制 |
 | `Feature.<功能类前缀>/Feature.<功能类前缀>.csproj` | 定义一个功能程序集，`AssemblyName = Feature.<功能类前缀>` | 开发者维护 |
 | `<功能类前缀>Feature.cs` | 功能实现类；示例只有一个 `Run()` | 开发者维护 |
 | `说明.txt` | 生成器写的上手说明 | 生成器生成，可改 |
@@ -118,6 +123,49 @@ dotnet run --project "@@NAME@@/@@NAME@@.csproj"
 | `启动器.exe` | 验授权、解密主程序、按需解密功能 DLL | 加壳工具生成 |
 | `授权查看.cmd` | 查看授权、复制身份码、粘贴新授权码 | 加壳工具生成 |
 | `license.dat` | 客户机器上的授权状态 | 客户激活时生成 |
+
+---
+
+## 1.1 目录规范
+
+### 1.1.1 推荐结构
+
+```text
+我的软件/
+  MyApp.sln
+  MyApp/
+    MyApp.csproj
+    Program.cs
+    MainForm.cs
+    Free<名称>.cs        免费功能，单独文件
+    UI/
+      UI.cs              自己写的共享界面代码
+    Services/
+      ...
+    assets/              图片、图标
+    data/                JSON、配置等
+  Feature.Report/        收费功能项目
+    Feature.Report.csproj
+    ReportFeature.cs
+```
+
+### 1.1.2 不推荐放源码的目录
+
+| 目录 | 常规用途 | 是否放业务源码 |
+|---|---|---|
+| `bin/` | 编译输出、DLL、可执行文件 | 不推荐 |
+| `obj/` | 编译中间文件 | 不推荐 |
+| `build/` | 构建产物 | 不推荐 |
+| `dist/` | 打包产物 | 不推荐 |
+
+### 1.1.3 `src/`、`lib/`、`UI/` 的区别
+
+- `src/`：整个解决方案的源码根目录，常见于多项目仓库；
+- `lib/`：在 .NET 中更常用于第三方 DLL 或外部依赖，不是放自己 `.cs` 源码的首选；
+- `UI/`：项目内部的界面代码目录，适合放 `UI.cs`、`MainForm.cs` 等；
+- 自己写的共享 UI 更推荐 `MyApp/UI/UI.cs`。
+
+> 本示例生成器把共享 UI 放在 `lib/UI.cs`，**仅用于演示“依赖文件是否会随项目编译并打包”**，不是必须遵循的目录规范。正式项目建议放到 `UI/UI.cs` 或 `Services/` 等项目内目录。
 
 ---
 
@@ -144,7 +192,7 @@ run_feature("export")
 C# 示例不需要 `context`，因为：
 
 1. 主工程在编译时通过 `ProjectReference` 直接引用 `Feature.Report` 等程序集；
-2. 加壳后原始 `Feature.*.dll` 被移除，只保留 `dll/Feature.*.dll.bin`；
+2. 选中的 `Feature.*.dll` 被移除，只保留 `dll/Feature.*.dll.bin`；未选中的 `Feature.*.dll` 会作为明文依赖保留在 dist 中，构建日志会提示；
 3. 启动器用 `AssemblyLoadContext.Default.Resolving` 拦截 CLR 的加载请求；
 4. CLR 第一次真正需要 `Feature.Report` 时，启动器才解密对应 `.bin` 并加载。
 
@@ -194,7 +242,7 @@ dotnet run --project @@NAME@@/@@NAME@@.csproj
 
 ### 3.3 未授权时会发生什么
 
-- 免费按钮：直接执行 `RunFree`，不加载功能 DLL，不需要授权；
+- 免费按钮：直接调用 `Free<名称>.Run(this)`，由共享 `UI.ShowFree` 显示，不加载功能 DLL，不需要授权；
 - 收费按钮：CLR 请求 `Feature.Report`；
 - 启动器发现这个功能没有授权；
 - 解析返回 `null`，CLR 抛 `FileNotFoundException` / `FileLoadException`；
@@ -370,13 +418,13 @@ MainForm
 
 ```csharp
 var free主界面 = new Button { Text = "主界面", AutoSize = true };
-free主界面.Click += (_, _) => RunFree("主界面");
+free主界面.Click += (_, _) => Free主界面.Run(this);
 freeBox.Controls.Add(free主界面);
 ```
 
 - `var` 变量名来自按钮文字，中文变量名合法，但正式项目建议英文；
 - `_` 是 lambda 的未使用参数：`(sender, EventArgs)`；
-- `RunFree` 只写日志，不加载任何功能 DLL，所以**免费功能不需要授权**。
+- `Free<名称>.Run(this)` 调用共享 `UI.ShowFree` 显示免费功能；不加载任何功能 DLL，所以**免费功能不需要授权**。
 
 ### 4.3.5 收费按钮
 
@@ -385,7 +433,7 @@ freeBox.Controls.Add(free主界面);
 ```csharp
 var reportButton = new Button { Text = "报表", AutoSize = true };
 reportButton.Click += (_, _) =>
-    RunPaid("报表", () => new Feature.Report.ReportFeature().Run());
+    RunPaid("报表", "report", () => new Feature.Report.ReportFeature().Run());
 paidBox.Controls.Add(reportButton);
 ```
 
@@ -394,71 +442,153 @@ paidBox.Controls.Add(reportButton);
 | `new Feature.Report.ReportFeature()` | 创建功能类实例；触发 CLR 加载程序集 |
 | `.Run()` | 调用功能入口；示例返回字符串 |
 | `() => ...` | `Func<string>` 延迟执行；按钮点击时才加载 DLL |
-| `RunPaid(label, action)` | 统一日志、异常捕获、用户提示 |
+| `RunPaid(label, code, action)` | 授权检查、功能窗口、剩余时间和异常兜底 |
 
 > 不要在构造函数里提前 `new Feature.Report.ReportFeature()`。那会在主窗体显示前就触发 DLL 加载，未授权时可能直接导致程序启动失败。**必须延迟到按钮点击。**
 
-### 4.3.6 `RunFree(string label)`
+### 4.3.6 免费功能与共享 UI
+
+免费功能单独放在 `Free<名称>.cs`，通过共享 `UI` 显示：
 
 ```csharp
-private void RunFree(string label)
+internal static class Free主界面
 {
-    _log.AppendText("免费功能：" + label + Environment.NewLine);
-}
-```
-
-- 参数 `label`：显示用中文名，不是功能代号；
-- `Environment.NewLine`：跨平台换行；Windows 上是 `\r\n`；
-- 免费功能可以任意扩展；不涉及授权和加密。
-
-### 4.3.7 `RunPaid(string label, Func<string> action)`
-
-```csharp
-private void RunPaid(string label, Func<string> action)
-{
-    try
+    public static void Run(IWin32Window owner)
     {
-        _log.AppendText("调用" + label + "模块..." + Environment.NewLine);
-        _log.AppendText(action() + Environment.NewLine);
-    }
-    catch (Exception error)
-    {
-        _log.AppendText(label + "模块加载失败：" + error.Message + Environment.NewLine);
+        UI.ShowFree(owner, "@@NAME@@", "主界面：免费功能执行成功");
     }
 }
 ```
+
+主窗体按钮调用：
+
+```csharp
+free主界面.Click += (_, _) => Free主界面.Run(this);
+```
+
+- 免费功能不涉及功能 DLL、不涉及授权和加密；
+- 免费功能和收费功能共用 `@@NAME@@/lib/UI.cs` 的界面渲染；
+- 加壳时 `lib/UI.cs` 会随主程序一起编译和加密。
+
+### 4.3.7 `RunPaid(string label, string code, Func<string> action)`
+
+点击收费按钮时调用。主窗体只做转发，实际授权检查、功能窗口、剩余时间和回拨警告都在共享 UI 里：
+
+```csharp
+private void RunPaid(string label, string code, Func<string> action)
+{
+    UI.ShowPaid(this, label, code, action,
+        text => _log.AppendText(text));
+}
+```
+
+`UI.ShowPaid` 位于 `@@NAME@@/lib/UI.cs`，会：
+
+- 调用 `LicenseShellApi.IsActivated(code)`；
+- 延迟执行功能 DLL；
+- 打开可调整大小的功能窗口；
+- 每秒刷新剩余时间；
+- 显示 `ClockWarning()` 回拨警告；
+- 到期或回拨封禁后自动关闭窗口。
 
 | 参数 | 类型 | 作用 |
 |---|---|---|
-| `label` | `string` | 中文按钮名，用于日志 |
-| `action` | `Func<string>` | 无参、返回字符串的函数；真正调用功能 |
+| `label` | `string` | 中文功能名，用于窗口标题和日志 |
+| `code` | `string` | 功能代号，用于查询该功能的授权剩余时间 |
+| `action` | `Func<string>` | 延迟调用功能 DLL，返回运行结果 |
 
-`Func<string>` 是 C# 内置委托，等价于：
+### 4.3.8 授权状态 / 剩余时间接口
+
+启动器提供 `LicenseLauncher.ShellApi`；生成器会在主工程里放一份 `ShellApi.cs`，业务代码直接调用。
+
+#### 函数签名
+
+| 接口 | 返回类型 | 返回值示例 | 中文含义 |
+|---|---|---|---|
+| `LicenseShellApi.IsActivated(feature = null)` | `bool` | `true` / `false` | 整份授权当前有效，或指定功能当前仍可用 |
+| `LicenseShellApi.RemainingSeconds(feature = null)` | `int` | `604800`、`0` | 剩余秒数；`0` 表示到期/未激活/功能未开通 |
+| `LicenseShellApi.RemainingText(feature = null)` | `string` | `"剩余 7 天"`、`"授权已到期"` | 可直接显示在界面上的中文剩余时间 |
+| `LicenseShellApi.StatusMessage()` | `string` | `"尚未激活"`、`"正式授权，剩余 7 天"` | 普通授权状态说明，不含回拨警告 |
+| `LicenseShellApi.ClockWarning()` | `string` | `""`、`"检测到第 1 次异常回拨；..."` | 只返回异常回拨警告；正常时为空字符串 |
+| `LicenseShellApi.RollbackStrikes()` | `int` | `0`、`1`、`2`、`3` | 累计异常回拨次数；第三次会触发封禁 |
+| `LicenseShellApi.IsRevoked()` | `bool` | `true` / `false` | 是否已因第三次异常回拨被封禁 |
+
+`feature` 不传时表示**整份授权**；传入功能代号时表示**该功能**。
+
+#### 返回值说明
 
 ```csharp
-delegate string StringFactory();
+// true：整份授权有效且 report 仍可用
+// false：未激活、授权到期、功能未开通，或没有通过启动器运行
+bool ok = LicenseShellApi.IsActivated("report");
+
+// 604800 = 还剩 7 天
+// 0 = 已到期、未激活或功能未开通
+int seconds = LicenseShellApi.RemainingSeconds("report");
+
+// 适合直接放到 Label 上
+string text = LicenseShellApi.RemainingText("report");
+// "剩余 7 天" / "授权已到期" / "未通过启动器运行"
+
+// 完整状态说明，适合日志或工具提示
+string status = LicenseShellApi.StatusMessage();
+// "尚未激活"
+// "正式授权，剩余 7 天"
+// "试用授权，剩余 7 天"
+// "授权已过期"
+// "授权与当前机器不匹配"
 ```
 
-为什么用委托：
+#### 回拨状态专用接口
 
-- 延迟加载：只有点击才执行 `new Feature...`；
-- 统一异常处理：所有收费功能共享日志和兜底；
-- 可测试：可以传入假函数，不依赖 DLL。
-
-生产项目可以把 `string` 换成自己的结果对象，例如：
+回拨警告与普通授权状态分开，不再把“正式授权，剩余 N 天”混进警告文字：
 
 ```csharp
-private void RunPaid(string label, Func<FeatureResult> action)
+string warning = LicenseShellApi.ClockWarning();
+// 只返回异常回拨警告；正常时为空字符串
+if (!string.IsNullOrEmpty(warning))
+{
+    warningLabel.Text = warning;
+    warningLabel.Visible = true;
+}
+
+// 累计异常回拨次数：0 / 1 / 2 / 3
+int strikes = LicenseShellApi.RollbackStrikes();
+
+// 第三次异常回拨后为 true，收费功能停用，免费功能保留
+if (LicenseShellApi.IsRevoked())
+{
+    paidButton.Enabled = false;
+}
 ```
 
-但需要同步修改所有功能方法的返回类型。
+| 接口 | 说明 |
+|---|---|
+| `ClockWarning()` | 只返回回拨警告；正常时为空字符串 |
+| `RollbackStrikes()` | 累计异常回拨次数 |
+| `IsRevoked()` | 第三次异常回拨后为 `true` |
 
-> 示例故意捕获 `Exception`，保证任何加载/业务异常都变成日志，而不是闪退。正式项目应至少区分：
->
-> - `FileNotFoundException` / `FileLoadException`：未授权或 DLL 缺失；
-> - 业务异常：功能内部错误。
->
-> 但**不要**在 catch 里伪造成功，也不要吞掉后假装已授权。
+#### 典型用法
+
+```csharp
+// 指定收费功能当前是否可用
+if (!LicenseShellApi.IsActivated("report"))
+{
+    MessageBox.Show("该功能未授权或已到期。");
+    return;
+}
+
+// 剩余时间文字和颜色
+statusLabel.Text = LicenseShellApi.RemainingText("report");
+statusLabel.ForeColor = LicenseShellApi.RemainingSeconds("report") <= 0
+    ? Color.Red
+    : Color.Green;
+```
+
+每次调用都会重新校验授权，不使用启动时的缓存。示例功能窗口用 `System.Windows.Forms.Timer` 每秒刷新；`IsActivated` 返回 `false` 或剩余秒数为 0 时立即关闭窗口。
+
+> `ShellApi.cs` 通过反射调用启动器中的 `LicenseLauncher.ShellApi`，所以主程序不需要额外引用启动器程序集。
+> 如果主程序没有通过启动器运行，所有接口会安全返回 `false`、`0` 或 `"未通过启动器运行"`。
 
 ## 4.4 `Feature.<功能类前缀>/Feature.<功能类前缀>.csproj`
 
@@ -554,8 +684,9 @@ public sealed class ReportFeature
 |---|---|---|
 | `_log` | `TextBox` | 日志输出控件 |
 | `MainForm()` | 构造函数 | 创建控件树 |
-| `RunFree(string)` | `void` | 免费功能统一日志 |
-| `RunPaid(string, Func<string>)` | `void` | 收费功能加载/异常兜底 |
+| `UI.ShowPaid(...)` | `void` | 授权检查、功能窗口、剩余时间和回拨警告 |
+| `UI.ShowFree(...)` | `void` | 免费功能提示窗口 |
+| `RunPaid(string, string, Func<string>)` | `void` | 收费功能窗口/到期自动关闭 |
 | `Text` | `string` | 窗口标题（继承 `Form`） |
 | `StartPosition` | `FormStartPosition` | 启动位置 |
 | `ClientSize` | `Size` | 客户区尺寸 |
@@ -610,7 +741,7 @@ public sealed class ReportFeature
 |---|---|---|---|
 @@FREE_TABLE@@
 
-免费功能全部通过 `RunFree(label)` 直接写日志；不涉及功能 DLL、不涉及授权。
+免费功能分别放在 `Free<名称>.cs`，由 `MainForm` 调用；不涉及功能 DLL、不涉及授权。
 
 ### 6.2 收费功能
 
@@ -680,7 +811,7 @@ public sealed class InvoiceFeature
 ```csharp
 var invoiceButton = new Button { Text = "发票", AutoSize = true };
 invoiceButton.Click += (_, _) =>
-    RunPaid("发票", () => new Feature.Invoice.InvoiceFeature().Run());
+    RunPaid("发票", "invoice", () => new Feature.Invoice.InvoiceFeature().Run());
 paidBox.Controls.Add(invoiceButton);
 ```
 
@@ -795,8 +926,39 @@ dotnet run --project "@@NAME@@/@@NAME@@.csproj"
 - 私钥；
 - Python 工具；
 - 产品登记数据库；
-- 原始 `Feature.*.dll`；
+- 原始 `Feature.*.dll` 中未选中的收费代码（当前会作为明文依赖保留，构建日志会提示；不想发布就移出项目）；
 - 源码。
+
+### 9.3.1 会打包和不会打包的目录/文件
+
+C# 的 dist 来自 `dotnet publish`，不是直接复制项目目录。
+
+#### 会进入 dist
+
+| 路径/文件 | 说明 |
+|---|---|
+| 主程序 DLL | 加密成同名文件，由启动器解密 |
+| 主工程引用的所有项目 DLL | 包括未选中的 `Feature.*.dll` |
+| NuGet 依赖、运行时依赖、原生库 | `dotnet publish` 的输出 |
+| `CopyToOutputDirectory` / `Content` 标记的文件 | 图片、JSON、配置、资源等 |
+| 未选中的 `Feature.*.dll` / `.pdb` | 作为明文依赖保留，构建日志会提示 |
+| `Free<名称>.cs` 和 `lib/UI.cs` | 编译进主程序 DLL，随主程序加密 |
+| 选中的 `Feature.*.dll` | 加密成 `dll/*.dll.bin`，原 DLL/PDB 删除 |
+| 启动器、授权查看、配置 | 加壳工具生成 |
+
+#### 不会进入 dist
+
+| 路径/文件 | 原因 |
+|---|---|
+| `.cs` 源代码 | 编译后才发布 |
+| `.csproj`、`.sln` | 项目/解决方案文件，不发布 |
+| `bin/`、`obj/` 项目源码目录 | 不直接复制；只使用 publish 输出 |
+| 没有 `CopyToOutputDirectory` / `Content` 的文件 | 默认不进入 publish 输出 |
+| 私钥、厂家工具、发证数据库 | 禁止交付 |
+| 选中的 `Feature.*.dll` 原文件和 PDB | 已加密成 `dll/*.bin` |
+| 未选中的 `Feature.*.dll` 中的收费代码 | **会作为明文依赖保留**；不应发布就移出项目 |
+
+> 如果某个文件要进入 C# dist，必须在 `.csproj` 中设置 `CopyToOutputDirectory`（例如 `PreserveNewest`）或作为 `Content`；放到 `bin/` 里不会自动打包。
 
 ### 9.4 客户续期/加买
 
@@ -888,7 +1050,7 @@ dotnet run --project "@@NAME@@/@@NAME@@.csproj"
    namespace Feature.<功能类前缀>;
    public sealed class <功能类前缀>Feature { public string Run() => "..."; }
 4. 主工程 csproj 加 ProjectReference
-5. MainForm 的 paidBox 加按钮，RunPaid 中 new <功能类前缀>Feature().Run()
+5. MainForm 的 paidBox 加按钮，RunPaid("名称", "代号", () => new <功能类前缀>Feature().Run())
 6. dotnet build 主工程
 7. 未加壳运行，确认按钮工作
 8. 加壳工具扫描，确认 Feature.<功能类前缀>.dll 出现

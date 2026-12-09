@@ -11,13 +11,15 @@
     device.activate(用户粘贴的授权码)
     export = device.unlock("export", "mod")   # 没授权就是抛异常，函数根本不存在
 """
+import hashlib
 import json
 import os
+import threading
 import time
 
 from . import featurekit, fingerprint, token as tokenlib
 from ._util import b64u, unb64u, canonical
-from .storage import Store
+from .storage import Store, protect
 
 
 class Device(object):
@@ -39,6 +41,14 @@ class Device(object):
         self._state_cache = None
         self._device_key = None
         self._modules = {}
+        self._mono_start = time.monotonic()
+        self._lock = threading.RLock()
+        self._mono_base = 0.0
+        self._effective_now = 0.0
+        self._grace_started = None
+        self.clock_warning = ""
+        self.rollback_strikes = 0
+        self.revoked = False
 
     # -- 本地状态 ---------------------------------------------------------- #
     def _state(self) -> dict:
@@ -48,6 +58,44 @@ class Device(object):
 
     def _flush(self) -> None:
         self.store.write(self._state())
+
+    def _effective_time(self, state: dict, raw: float) -> float:
+        last_seen = int(state.get("last_seen", 0))
+        if not self._mono_base:
+            self._mono_base = max(float(raw), float(last_seen))
+        monotonic_now = self._mono_base + (time.monotonic() - self._mono_start)
+        return max(float(raw), float(last_seen), monotonic_now)
+
+    def _sync_clock_state(self, state: dict) -> None:
+        self.clock_warning = str(state.get("clock_warning") or "")
+        self.rollback_strikes = int(state.get("rollback_strikes", 0))
+        self.revoked = bool(state.get("revoked"))
+
+    def _apply_grace(self, state: dict, raw: float) -> None:
+        """异常回拨后给 5 分钟恢复时间；超时后从异常触发时间继续倒计时。"""
+        if not state.get("grace_active"):
+            self._grace_started = None
+            return
+        last_seen = int(state.get("last_seen", 0))
+        if last_seen and raw + 5 >= last_seen:
+            state["grace_active"] = False
+            state["grace_anchor"] = 0
+            self._grace_started = None
+            return
+        if self._grace_started is None:
+            self._grace_started = time.monotonic()
+            return
+        if time.monotonic() - self._grace_started < 300:
+            return
+        anchor = int(state.get("grace_anchor") or raw)
+        state["last_seen"] = anchor
+        state["last_clock"] = int(raw)
+        state["grace_active"] = False
+        state["grace_anchor"] = 0
+        state["clock_warning"] = (
+            "时间未在 5 分钟内恢复，已按异常触发时间继续倒计时。")
+        self._mono_base = 0.0
+        self._grace_started = None
 
     def device_key(self) -> tokenlib.DeviceKey:
         """设备密钥，首次使用时生成并和授权一起加密保存。"""
@@ -107,42 +155,97 @@ class Device(object):
         stamp = time.strftime("%Y%m%d-%H%M%S")
         record = {"token": old_token, "serial": serial,
                   "backed_up_at": stamp, "note": "激活新授权前的自动备份"}
-        path = os.path.join(folder, "%s-%s.json" % (serial, stamp))
-        with open(path, "w", encoding="utf-8") as handle:
-            json.dump(record, handle, ensure_ascii=False, indent=2)
+        plain = json.dumps(record, ensure_ascii=False, indent=2).encode("utf-8")
+        encrypted = protect(plain, b"lc-history")
+        path = os.path.join(folder, "%s-%s.bin" % (serial, stamp))
+        with open(path, "wb") as handle:
+            handle.write(encrypted)
 
     def activate(self, token_text: str, now: float = None) -> tokenlib.Entitlement:
         """校验并保存授权。校验不过不会落盘。"""
         moment = time.time() if now is None else now
+        token_text = token_text.strip()
+        token_hash = hashlib.sha256(token_text.encode("utf-8")).hexdigest()
+        state = self._state()
+        used = state.get("used_token_hashes")
+        if not isinstance(used, list):
+            used = []
+        if token_hash in used:
+            raise tokenlib.LicenseError("这个授权码已经使用过了，请向厂家申请新授权码。")
+        if state.get("revoked") and token_hash == state.get("revoked_token_hash"):
+            raise tokenlib.ClockRevoked("这个授权码已被取消授权，请向厂家申请新授权码。")
+
         entitlement = tokenlib.verify_token(token_text, self.issuer_public_key,
                                             self.product, self.machine(), now=moment)
         # 尽早暴露"授权不是发给这台机器的"：真解一次密钥，失败就拒绝保存
         for feature in entitlement.features:
-            entitlement.feature_key(feature, self.device_key(), moment)
-        state = self._state()
+            if entitlement.has(feature, moment):
+                entitlement.feature_key(feature, self.device_key(), moment)
+
+        # 新授权码可以清除 revoked 和 strike 记录；旧 token 哈希仍保留。
+        state["revoked"] = False
+        state["revoked_token_hash"] = ""
+        state["rollback_strikes"] = 0
+        state["rollback_counted"] = False
+        state["rollback_events"] = []
+        state["rollback_total"] = 0
+        state["clock_warning"] = ""
         old_token = (state.get("token") or "").strip()
-        if old_token and old_token != token_text.strip():
+        if old_token and old_token != token_text:
             try:
                 self._backup_previous(old_token)
             except OSError:
                 pass                      # 备份失败不阻止激活
-        state["token"] = token_text.strip()
+        used = [item for item in used if isinstance(item, str) and item]
+        if old_token and old_token != token_text:
+            old_hash = hashlib.sha256(old_token.encode("utf-8")).hexdigest()
+            if old_hash not in used:
+                used.append(old_hash)
+        used.append(token_hash)
+        state["used_token_hashes"] = used[-20:]
+        state["token"] = token_text
         state["serial"] = entitlement.serial
-        self.store.check_clock(state, moment, self.clock_slack)
+        # 新授权码从当前真实时间重新起算，避免旧测试留下的未来 last_seen
+        # 把新授权里的短周期功能直接判成过期。
+        state["last_seen"] = int(moment)
+        state["last_clock"] = int(moment)
+        state["rollback_events"] = []
+        state["rollback_total"] = 0
+        state["grace_active"] = False
+        state["grace_anchor"] = 0
+        self.store.check_clock(state, moment)
+        self._mono_base = 0.0
+        self._grace_started = None
+        self._sync_clock_state(state)
         self._flush()
         return entitlement
 
     # -- 日常校验 ---------------------------------------------------------- #
     def current(self, now: float = None) -> tokenlib.Entitlement:
         """读取已保存的授权并重新校验（每次启动都要重新验，不要信缓存）。"""
+        with self._lock:
+            return self._current_unlocked(now)
+
+    def _current_unlocked(self, now: float = None) -> tokenlib.Entitlement:
         state = self._state()
         token_text = state.get("token")
         if not token_text:
             raise tokenlib.LicenseError("尚未激活")
         moment = time.time() if now is None else now
+        self.store.check_clock(state, moment)
+        self._apply_grace(state, moment)
+        self._sync_clock_state(state)
+        if state.get("revoked"):
+            self._flush()
+            raise tokenlib.ClockRevoked(
+                "已封禁：检测到第 %d 次异常回拨，收费授权已停止。"
+                "请联系厂家重新发授权码。" % self.rollback_strikes)
+        effective = self._effective_time(state, moment)
+        state["last_seen"] = max(int(state.get("last_seen", 0)), int(effective))
         entitlement = tokenlib.verify_token(token_text, self.issuer_public_key,
-                                            self.product, self.machine(), now=moment)
-        self.store.check_clock(state, moment, self.clock_slack)
+                                            self.product, self.machine(),
+                                            now=effective)
+        self._effective_now = effective
         self._flush()
         return entitlement
 
@@ -152,12 +255,20 @@ class Device(object):
             entitlement = self.current(now)
         except tokenlib.LicenseError as error:
             return {"ok": False, "reason": type(error).__name__, "message": str(error),
-                    "activated": bool(self._state().get("token"))}
+                    "activated": bool(self._state().get("token")),
+                    "clock_warning": self.clock_warning,
+                    "rollback_strikes": self.rollback_strikes,
+                    "revoked": self.revoked}
+        now = self._effective_now or (time.time() if now is None else now)
         return {"ok": True, "reason": "OK", "message": "授权有效",
                 "activated": True, "entitlement": entitlement,
                 "kind": entitlement.kind, "is_trial": entitlement.is_trial,
                 "days_left": entitlement.days_left(now),
                 "permanent": entitlement.is_permanent(now),
+                "now": now,
+                "clock_warning": self.clock_warning,
+                "rollback_strikes": self.rollback_strikes,
+                "revoked": self.revoked,
                 "summary": entitlement.summary()}
 
     # -- 受控功能 ---------------------------------------------------------- #
@@ -167,16 +278,20 @@ class Device(object):
         没有该功能授权时，拿不到密钥、读不出明文，函数根本不会出现。
         """
         if feature in self._modules:
+            self.current(now)   # 已加载的功能也要重新检查时钟/授权
             return self._modules[feature]
         entitlement = self.current(now)
-        key = entitlement.feature_key(feature, self.device_key(), now)
+        moment = self._effective_now if now is None else now
+        key = entitlement.feature_key(feature, self.device_key(), moment)
         module = featurekit.load_module(feature, key, os.path.join(module_dir, feature + ".bin"))
         self._modules[feature] = module
         return module
 
     def has(self, feature: str, now: float = None) -> bool:
         try:
-            return self.current(now).has(feature, now)
+            entitlement = self.current(now)
+            moment = self._effective_now if now is None else now
+            return entitlement.has(feature, moment)
         except tokenlib.LicenseError:
             return False
 

@@ -197,6 +197,7 @@ class PackTab(ttk.Frame):
         self.main_var = tk.StringVar()
         self.name_var = tk.StringVar()
         self.id_var = tk.StringVar(value="（填名称后自动生成）")
+        self.contact_var = tk.StringVar()
         self.key_var = tk.StringVar()
         self.key_password_var = tk.StringVar()
         self.build_var = tk.StringVar()
@@ -237,6 +238,7 @@ class PackTab(ttk.Frame):
             self.name_var.set(default_name)
             self.key_var.set("")
             self.key_password_var.set("")
+            self.contact_var.set("")
             self._set_build("")
             self.features = []
             self.candidates = []
@@ -272,6 +274,8 @@ class PackTab(ttk.Frame):
     def _update_id(self, *_args):
         name = self.name_var.get().strip()
         self.id_var.set(打包.product_id(name) if name else "（填名称后自动生成）")
+        self.contact_var.set(
+            产品登记.contact_of(打包.product_id(name)) if name else "")
         main = self.main_var.get().strip()
         if main and name and (not self.build_var.get().strip() or self._auto_build):
             self._set_build(打包.default_build(main, name))
@@ -361,6 +365,14 @@ class PackTab(ttk.Frame):
                                       title="选择构建目录")
         self.build_picker.grid(row=6, column=1, columnspan=2, sticky="ew",
                                padx=6, pady=2)
+        ttk.Label(form, text="客户联系您的方法：").grid(
+            row=7, column=0, sticky="w")
+        ttk.Entry(form, textvariable=self.contact_var).grid(
+            row=7, column=1, columnspan=2, sticky="ew", padx=6, pady=2)
+        ttk.Label(form,
+                  text="与产品名称绑定；下次同一产品加壳会自动显示，并显示在客户启动器/授权查看器里。",
+                  foreground="#666").grid(row=8, column=0, columnspan=3,
+                                          sticky="w", padx=6)
 
         self.build_button = ttk.Button(
             self, text="开始加壳", command=self.do_build)
@@ -601,17 +613,20 @@ class PackTab(ttk.Frame):
         self.busy.start(
             "正在加壳",
             lambda: self._build_work(main, name, target, issuer, resolved,
-                                     dict(self.aliases)),
+                                     dict(self.aliases),
+                                     self.contact_var.get().strip()),
             lambda result: self._build_done(result, target),
             self._build_error)
 
-    def _build_work(self, main, name, target, issuer, resolved, aliases):
+    def _build_work(self, main, name, target, issuer, resolved, aliases,
+                    contact):
         """后台线程：构建并收集 stdout，避免阻塞 Tk 主线程。"""
         buffer = io.StringIO()
         try:
             with contextlib.redirect_stdout(buffer):
                 code = 打包.build(main, list(self.features), name, target,
-                                  issuer, resolved, aliases=aliases)
+                                  issuer, resolved, aliases=aliases,
+                                  contact=contact)
             return code, buffer.getvalue(), None
         except BaseException as error:      # noqa: BLE001 - 交回主线程显示
             return None, buffer.getvalue(), error
@@ -851,6 +866,7 @@ class IssueTab(ttk.Frame):
             return
         self.product_var.set(display)
         self.on_product_change()
+        self._clear_key_if_product_mismatch(product)
         have = dict(data.get("have") or {})
         # 客户当前 token 可能已经被正式授权覆盖；试用记录仍有效时补回来，
         # 发正式授权时就不会把试用功能和剩余天数看漏。
@@ -865,6 +881,20 @@ class IssueTab(ttk.Frame):
         self.refresh_customer()
         self.identity_hint.configure(
             text="识别到产品名称：%s" % display, foreground="#111111")
+
+    def _clear_key_if_product_mismatch(self, product):
+        """身份码对应的产品与当前私钥文件名不一致时，清空私钥和密码。"""
+        key_path = self.key_var.get().strip()
+        if not key_path or not product:
+            return
+        resolved = 密钥.resolve_private(key_path) or key_path
+        stem = os.path.splitext(os.path.basename(resolved))[0]
+        if stem.endswith("_private"):
+            stem = stem[:-len("_private")]
+        expected = 产品登记.name_of(product) or product
+        if stem and stem != expected:
+            self.key_var.set("")
+            self.key_password_var.set("")
 
     def on_product_change(self, _event=None):
         current = self.current_id()
@@ -2196,6 +2226,18 @@ class App(BASE_WINDOW):
 
     def _on_close(self):
         global _ACTIVE_APP
+        # 系统时间测试工具可能改过时间；关闭主程序前先尝试恢复。
+        try:
+            import 系统时间测试工具
+            if not 系统时间测试工具.restore_if_changed():
+                if not messagebox.askyesno(
+                        "恢复系统时间失败",
+                        "测试工具改过系统时间，但自动恢复失败。\n\n"
+                        "可能是权限不足。仍然关闭主程序吗？\n"
+                        "关闭后请手动恢复系统时间。", parent=self):
+                    return
+        except Exception:
+            pass
         self._save_window_settings()
         if _ACTIVE_APP is self:
             _ACTIVE_APP = None

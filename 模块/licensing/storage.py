@@ -12,12 +12,13 @@
 机器上根本解不开，等于顺手又加了一层绑定。
 """
 import ctypes
+import hashlib
 import json
 import os
 import time
 from ctypes import wintypes
 
-from .token import ClockRollback
+from .token import ClockRevoked, ClockRollback
 
 CRYPTPROTECT_UI_FORBIDDEN = 0x1
 CRYPTPROTECT_LOCAL_MACHINE = 0x4
@@ -102,10 +103,27 @@ class Store(object):
             data = json.loads(plain.decode("utf-8"))
         except (OSError, ValueError):
             return {}  # 损坏或换了机器：当作全新状态，走重新激活流程
+        if isinstance(data, dict) and data.get("state_checksum"):
+            expected = data.get("state_checksum")
+            body = dict(data)
+            body.pop("state_checksum", None)
+            actual = hashlib.sha256(
+                json.dumps(body, ensure_ascii=False, sort_keys=True,
+                           separators=(",", ":")).encode("utf-8")).hexdigest()
+            if expected != actual:
+                return {}
         return data if isinstance(data, dict) else {}
 
     def write(self, data: dict) -> None:
         os.makedirs(self.root, exist_ok=True)
+        data = dict(data)
+        data["state_salt"] = data.get("state_salt") or hashlib.sha256(
+            os.urandom(16)).hexdigest()[:32]
+        body = dict(data)
+        body.pop("state_checksum", None)
+        data["state_checksum"] = hashlib.sha256(
+            json.dumps(body, ensure_ascii=False, sort_keys=True,
+                       separators=(",", ":")).encode("utf-8")).hexdigest()
         raw = json.dumps(data, ensure_ascii=False, sort_keys=True).encode("utf-8")
         payload = protect(raw, self.entropy) if self.seal else raw
         temp = self.path + ".tmp"
@@ -114,14 +132,88 @@ class Store(object):
         os.replace(temp, self.path)
 
     # -- 防回拨 ------------------------------------------------------------ #
-    def check_clock(self, data: dict, now: float = None, slack: int = 86400) -> dict:
-        """时间只许往前走；倒退超过 ``slack`` 秒视为回拨。
+    WINDOW_SECONDS = 3600
+    MAX_BACKWARD = 1200
+    MAX_STRIKES = 3
+    RESTORE_SLACK = 5
 
-        返回更新后的状态（``last_seen`` 取历史最大值）。
+    def check_clock(self, data: dict, now: float = None) -> dict:
+        """记录 UTC 回拨事件，返回更新后的状态。
+
+        规则：
+        - 连续 1 小时滑动窗口内累计回拨 > 20 分钟，记一次异常；
+        - 同一个回拨事件只记一次，不随每秒检查重复计数；
+        - 时间回到历史最晚时间后，本次事件结束；
+        - 第三次异常写入 revoked，收费功能由上层拒绝。
         """
         moment = int(time.time() if now is None else now)
         last_seen = int(data.get("last_seen", 0))
-        if last_seen and moment < last_seen - slack:
-            raise ClockRollback("检测到系统时间回拨（%s < %s）" % (moment, last_seen))
+        last_clock = int(data.get("last_clock", last_seen or moment))
+        events = data.get("rollback_events")
+        if not isinstance(events, list):
+            events = []
+        events = [item for item in events
+                  if isinstance(item, dict)
+                  and isinstance(item.get("seconds"), (int, float))]
+
+        delta = 0
+        if last_clock and moment < last_clock:
+            delta = last_clock - moment
+        if delta > 0:
+            # 用历史最晚时间作为事件时间，避免回拨后窗口跟着倒退。
+            events.append({"at": max(moment, last_seen), "seconds": int(delta)})
+        data["last_clock"] = moment
+
+        timeline = max(moment, last_seen)
+        events = [item for item in events
+                  if timeline - int(item.get("at", 0)) <= self.WINDOW_SECONDS]
+        total = sum(int(item.get("seconds", 0)) for item in events)
+        data["rollback_events"] = events
+        data["rollback_total"] = total
         data["last_seen"] = max(last_seen, moment)
+
+        if total > self.MAX_BACKWARD:
+            strikes = int(data.get("rollback_strikes", 0)) + 1
+            data["rollback_strikes"] = strikes
+            data["rollback_counted"] = False
+            # 本次异常已经记过一次；清空累计量，下一次继续回拨才会记下一次。
+            data["rollback_events"] = []
+            data["rollback_total"] = 0
+            if not data.get("grace_active"):
+                data["grace_active"] = True
+                data["grace_anchor"] = moment
+            if strikes >= self.MAX_STRIKES:
+                data["revoked"] = True
+                token = data.get("token") or ""
+                revoked_hash = (
+                    hashlib.sha256(token.encode("utf-8")).hexdigest()
+                    if token else "")
+                data["revoked_token_hash"] = revoked_hash
+                if revoked_hash:
+                    used = data.get("used_token_hashes")
+                    if not isinstance(used, list):
+                        used = []
+                    if revoked_hash not in used:
+                        used.append(revoked_hash)
+                    data["used_token_hashes"] = used[-20:]
+                data["clock_warning"] = (
+                    "检测到第 %d 次异常回拨，收费授权已停止。" % strikes)
+            else:
+                data["clock_warning"] = (
+                    "检测到第 %d 次异常回拨；请在 5 分钟内把时间调回，"
+                    "否则将按异常触发时间继续倒计时。第三次将停止收费授权。"
+                    % strikes)
+
+        # 时间已经回到回拨前的历史最晚时间，说明本次事件结束。
+        # 留几秒误差，避免界面轮询/取整导致“刚好差 1 秒”清不掉警告。
+        if last_seen and moment + self.RESTORE_SLACK >= last_seen:
+            data["rollback_counted"] = False
+            data["rollback_events"] = []
+            data["rollback_total"] = 0
+            data["clock_warning"] = ""
+            data["grace_active"] = False
+            data["grace_anchor"] = 0
+
+        data["state_salt"] = data.get("state_salt") or hashlib.sha256(
+            os.urandom(16)).hexdigest()[:32]
         return data

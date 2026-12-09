@@ -273,8 +273,56 @@ def ask_product_name(value=None):
 # --------------------------------------------------------------------------- #
 # 加壳
 # --------------------------------------------------------------------------- #
+def copy_dependencies(program_dir, build_dir, main_path, features):
+    """把主程序依赖的非收费文件复制到构建目录。
+
+    收费功能只以加密后的 mod/*.bin 形式发布；其余辅助模块、免费功能、
+    图片、数据文件、requirements.txt 等按相对路径原样复制。
+    """
+    program_abs = os.path.abspath(program_dir)
+    build_abs = os.path.abspath(build_dir)
+    main_abs = os.path.abspath(main_path)
+    selected = {os.path.abspath(os.path.join(program_dir, filename))
+                for _code, filename in features}
+    reserved_root = {
+        CONTEXT_FILE, "启动器.py", "授权核心.py", "授权查看.pyw",
+        "配置.json", "程序密钥.bin", "main.bin", "mod", "licensing",
+    }
+    skipped_dirs = {"__pycache__", ".git", ".idea", ".venv", "venv",
+                    "node_modules", "bin", "obj", "dist", "build"}
+    copied = 0
+    plain_features = []
+    for root, dirs, files in os.walk(program_abs):
+        dirs[:] = [name for name in dirs
+                   if name not in skipped_dirs
+                   and os.path.abspath(os.path.join(root, name)) != build_abs]
+        for filename in sorted(files):
+            full = os.path.abspath(os.path.join(root, filename))
+            if full == main_abs or full in selected:
+                continue
+            relative = os.path.relpath(full, program_abs)
+            basename = os.path.basename(relative)
+            if basename == CONTEXT_FILE:
+                continue
+            if filename.endswith((".pyc", ".pyo")):
+                continue
+            if filename.endswith(("_private.pem", ".p12", ".pfx")):
+                continue
+            if relative in reserved_root:
+                continue
+            if full == build_abs or full.startswith(build_abs + os.sep):
+                continue
+            target = os.path.join(build_dir, relative)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            shutil.copy2(full, target)
+            copied += 1
+            if basename.startswith(FEATURE_PREFIX) and basename.endswith(".py"):
+                plain_features.append(relative)
+    return copied, plain_features
+
+
 def build(main_path, features, name, build_dir, issuer, private_path,
-          aliases=None):
+          aliases=None, contact=None):
     program_dir = check_program(main_path)
     product = product_id(name)
     print()
@@ -305,6 +353,14 @@ def build(main_path, features, name, build_dir, issuer, private_path,
                     os.path.join(build_dir, CONTEXT_FILE))
     print("  上下文    %-18s -> %s（明文，只有运行器）" % (CONTEXT_FILE, CONTEXT_FILE))
 
+    copied, plain_features = copy_dependencies(
+        program_dir, build_dir, main_path, features)
+    print("  依赖文件  %d 个（辅助模块、免费功能、数据文件等）" % copied)
+    if plain_features:
+        print("  注意：以下未选中的 func_*.py 会作为明文依赖复制：")
+        for item in plain_features:
+            print("    - %s" % item)
+
     # 4) 配置：启动器只要这些
     certificate = issuer.product_statement(name)
     config = {
@@ -314,6 +370,7 @@ def build(main_path, features, name, build_dir, issuer, private_path,
         "main": os.path.basename(main_path),
         "context": CONTEXT_FILE,
         "features": codes,
+        "contact": str(contact or "").strip(),
         "source": program_dir,
         "built_at": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
@@ -358,7 +415,8 @@ def build(main_path, features, name, build_dir, issuer, private_path,
     print("收费功能：%s" % ("、".join(codes) or "（没有收费功能）"))
     print("本次使用的私钥文件：%s" % private_path)
     print("构建目录：%s" % rel(build_dir))
-    产品登记.register(product, name, codes, aliases=aliases or {})
+    产品登记.register(product, name, codes, aliases=aliases or {},
+                     contact=contact)
     print("已登记产品 %r：发证时按名称显示。" % name)
     print()
     print("发给客户的是整个构建目录；源码目录不要发出去。")

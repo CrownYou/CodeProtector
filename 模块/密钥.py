@@ -171,18 +171,65 @@ def _write_public_bindings(bindings):
         json.dump(bindings, handle, ensure_ascii=False, indent=2, sort_keys=True)
 
 
-def bind_public(product, public_key_path):
-    """把产品的公钥绑定到一个绝对路径。"""
+def _public_pem_from_record(record):
+    """读取绑定记录里的公钥 PEM 内容。"""
+    if not isinstance(record, dict):
+        return None
+    value = record.get("public_key_pem")
+    if not value:
+        return None
+    if isinstance(value, bytes):
+        return value.strip()
+    value = str(value).strip()
+    if "BEGIN" not in value:
+        return None
+    return value.encode("utf-8")
+
+
+def bind_public(product, public_key):
+    """把产品绑定到公钥内容。
+
+    public_key 既可以是 PEM 内容，也可以是公钥文件路径；写盘时只保存
+    PEM 内容，不保存路径，因此公钥文件以后移动/删除都不影响核对。
+    """
+    if isinstance(public_key, bytes):
+        pem = public_key
+    else:
+        value = str(public_key).strip()
+        if "BEGIN" in value:
+            pem = value.encode("utf-8")
+        elif os.path.isfile(value):
+            with open(value, "rb") as handle:
+                pem = handle.read()
+        else:
+            raise ValueError("不是有效的公钥 PEM 内容或文件：%s" % value)
+    if b"BEGIN" not in pem:
+        raise ValueError("公钥内容不是 PEM 格式")
+    pem = pem.strip()
     bindings = load_public_bindings()
-    bindings[product] = {"public_key": os.path.abspath(public_key_path)}
+    bindings[product] = {
+        "public_key_pem": pem.decode("utf-8"),
+        "fingerprint": public_fingerprint(pem),
+        "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
     _write_public_bindings(bindings)
 
 
-def bound_public(product):
+def bound_public_pem(product):
+    """返回绑定的公钥 PEM 内容。"""
     record = load_public_bindings().get(product)
-    if not record or not record.get("public_key"):
-        return None
-    return record["public_key"]
+    return _public_pem_from_record(record)
+
+
+def bound_public(product):
+    """给界面显示的绑定摘要，不再返回文件路径。"""
+    pem = bound_public_pem(product)
+    if pem:
+        return "公钥指纹 %s" % public_fingerprint(pem)
+    record = load_public_bindings().get(product)
+    if record:
+        return "绑定记录不是公钥内容格式或内容缺失，请换绑"
+    return None
 
 
 def unbind_public(product):
@@ -198,21 +245,24 @@ def public_fingerprint(public_pem):
     key = public_pem
     if isinstance(key, str):
         key = key.encode("utf-8")
+    key = key.strip()
     return hashlib.sha256(key).hexdigest()[:16]
 
 
 def check_against_binding(product, issuer_public_pem):
     """返回 (状态, 说明)。状态：ok / unbound / missing / mismatch。"""
-    bound = bound_public(product)
-    if not bound:
+    bindings = load_public_bindings()
+    record = bindings.get(product)
+    if not record:
         return "unbound", "这个产品还没有绑定公钥"
-    if not os.path.exists(bound):
-        return "missing", "绑定的公钥文件不见了：%s" % bound
-    with open(bound, "rb") as handle:
-        expected = handle.read()
+    expected = bound_public_pem(product)
+    if expected is None:
+        return "missing", "绑定记录不是公钥内容格式或内容缺失，请换绑"
     if public_fingerprint(expected) == public_fingerprint(issuer_public_pem):
-        return "ok", "公钥核对通过：%s" % bound
-    return "mismatch", "你输入的私钥和绑定的公钥不是同一套（绑定：%s）" % bound
+        return "ok", "公钥核对通过（%s）" % public_fingerprint(expected)
+    return "mismatch", (
+        "你输入的私钥和绑定的公钥不是同一套（绑定指纹：%s）"
+        % public_fingerprint(expected))
 
 
 # --------------------------------------------------------------------------- #
@@ -254,12 +304,14 @@ def remember_public(name, issuer):
     return path
 
 
-def load_issuer(product, private_path_or_dir, password=None):
+def load_issuer(product, private_path_or_dir, password=None,
+                allow_mismatch=False):
     """非交互：加载私钥并核对公钥绑定。
 
     password 用于解密加密私钥；为空时尝试本次运行缓存。
     返回 (issuer, 私钥文件, status, detail)；status 是 ok / missing / unbound。
-    私钥不合法、密码错误、或和绑定的公钥不是同一套时抛 ValueError。
+    默认遇到 mismatch 直接抛 ValueError；allow_mismatch=True 时返回 issuer，
+    由调用方决定是否换绑。
     """
     resolved = resolve_private(private_path_or_dir)
     if resolved is None:
@@ -273,8 +325,8 @@ def load_issuer(product, private_path_or_dir, password=None):
     if password:
         remember_password(resolved, password)
     status, detail = check_against_binding(product, issuer.public_key_pem())
-    if status == "mismatch":
-        raise ValueError(detail + "\n\n要换绑，先解绑公钥再重来。")
+    if status in ("mismatch", "missing") and not allow_mismatch:
+        raise ValueError(detail + "\n\n请使用换绑功能重新绑定公钥。")
     return issuer, resolved, status, detail
 
 
@@ -357,6 +409,10 @@ def choose_secret(product, name, action="构建"):
             "      用错密钥签出来的授权装不进这个产品的构建，已停止。\n"
             "      要换绑请选 3（解绑）后重来。" % detail)
     print("      %s" % detail)
-    if status in ("unbound", "missing"):
+    if status == "missing":
+        raise SystemExit(
+            "      %s\n"
+            "      请先换绑公钥，不能直接忽略旧绑定。" % detail)
+    if status == "unbound":
         offer_bind_public(product, issuer, private_file)
     return issuer, private_file

@@ -59,7 +59,60 @@ public sealed class %(pascal)sFeature
 {
     public string Name => "%(label)s";
     public string Code => "%(code)s";
-    public string Run() => $"{Name}模块已运行（%(name)s）";
+    public string Run() => "运行成功";
+}
+"""
+
+SHELL_API_SOURCE = """using System.Reflection;
+
+namespace %(namespace)s;
+
+/// <summary>
+/// 业务程序访问启动器授权状态的桥接层。
+/// 启动器在主程序启动前注册 LicenseLauncher.ShellApi；
+/// 这里用反射调用，主程序不需要额外引用启动器程序集。
+/// </summary>
+internal static class LicenseShellApi
+{
+    private static Type? FindType()
+    {
+        var type = Type.GetType("LicenseLauncher.ShellApi, License.Launcher");
+        if (type is not null) return type;
+        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+        {
+            type = assembly.GetType("LicenseLauncher.ShellApi");
+            if (type is not null) return type;
+        }
+        return null;
+    }
+
+    private static object? Invoke(string name, params object?[] args)
+    {
+        var type = FindType();
+        var method = type?.GetMethod(name, BindingFlags.Public | BindingFlags.Static);
+        return method?.Invoke(null, args);
+    }
+
+    public static bool IsActivated(string? feature = null)
+        => Invoke("IsActivated", feature) is true;
+
+    public static int RemainingSeconds(string? feature = null)
+        => Invoke("RemainingSeconds", feature) is int seconds ? seconds : 0;
+
+    public static string RemainingText(string? feature = null)
+        => Invoke("RemainingText", feature) as string ?? "未通过启动器运行";
+
+    public static string StatusMessage()
+        => Invoke("StatusMessage") as string ?? "未通过启动器运行";
+
+    public static string ClockWarning()
+        => Invoke("ClockWarning") as string ?? "";
+
+    public static int RollbackStrikes()
+        => Invoke("RollbackStrikes") is int strikes ? strikes : 0;
+
+    public static bool IsRevoked()
+        => Invoke("IsRevoked") is true;
 }
 """
 
@@ -90,6 +143,19 @@ MAIN_CSPROJ = """<Project Sdk="Microsoft.NET.Sdk">
 %(references)s
   </ItemGroup>
 </Project>
+"""
+
+FREE_CLASS = """using System.Windows.Forms;
+
+namespace %(namespace)s;
+
+internal static class Free%(pascal)s
+{
+    public static void Run(IWin32Window owner)
+    {
+        UI.ShowFree(owner, "%(title)s", "%(label)s：免费功能执行成功");
+    }
+}
 """
 
 MAIN_FORM_HEAD = """using System.Drawing;
@@ -176,23 +242,131 @@ internal sealed class MainForm : Form
     }
 """
 
-MAIN_FORM_TAIL = """
-    private void RunFree(string label)
+UI_SOURCE = """using System.Drawing;
+using System.Windows.Forms;
+
+namespace %(namespace)s;
+
+internal static class UI
+{
+    public static void ShowFree(IWin32Window owner, string title, string message)
     {
-        _log.AppendText("免费功能：" + label + Environment.NewLine);
+        MessageBox.Show(owner, message, title,
+            MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
-    private void RunPaid(string label, Func<string> action)
+    public static void ShowPaid(IWin32Window owner, string label, string code,
+                                Func<string> action, Action<string> log)
     {
+        if (!LicenseShellApi.IsActivated(code))
+        {
+            log(label + "：未授权或授权已到期" + Environment.NewLine);
+            MessageBox.Show(owner, "该功能未授权，或授权已经到期。", label,
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        string output;
         try
         {
-            _log.AppendText("调用" + label + "模块..." + Environment.NewLine);
-            _log.AppendText(action() + Environment.NewLine);
+            output = action();
         }
         catch (Exception error)
         {
-            _log.AppendText(label + "模块加载失败：" + error.Message + Environment.NewLine);
+            log(label + "模块加载失败：" + error.Message + Environment.NewLine);
+            return;
         }
+
+        var form = new Form
+        {
+            Text = label + " - 已激活",
+            StartPosition = FormStartPosition.CenterParent,
+            ClientSize = new Size(620, 320),
+            MinimumSize = new Size(480, 240),
+            FormBorderStyle = FormBorderStyle.Sizable,
+            MaximizeBox = true,
+            MinimizeBox = true,
+            Font = new Font("Microsoft YaHei UI", 9F)
+        };
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            Padding = new Padding(18),
+            ColumnCount = 1,
+            RowCount = 4
+        };
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        var title = new Label
+        {
+            Text = label,
+            AutoSize = true,
+            Font = new Font("Microsoft YaHei UI", 14F, FontStyle.Bold)
+        };
+        var body = new Label
+        {
+            Text = output,
+            AutoSize = true,
+            ForeColor = Color.DimGray,
+            Margin = new Padding(0, 10, 0, 10)
+        };
+        var status = new Label
+        {
+            Text = LicenseShellApi.RemainingText(code),
+            AutoSize = true,
+            ForeColor = Color.Green,
+            Font = new Font("Microsoft YaHei UI", 10F, FontStyle.Bold)
+        };
+        var warning = new Label
+        {
+            Text = "",
+            AutoSize = true,
+            ForeColor = Color.DarkRed,
+            MaximumSize = new Size(560, 0),
+            Margin = new Padding(0, 4, 0, 0)
+        };
+        layout.Controls.Add(title, 0, 0);
+        layout.Controls.Add(body, 0, 1);
+        layout.Controls.Add(status, 0, 2);
+        layout.Controls.Add(warning, 0, 3);
+        form.Controls.Add(layout);
+
+        var timer = new System.Windows.Forms.Timer { Interval = 1000 };
+        timer.Tick += (_, _) =>
+        {
+            if (form.IsDisposed || !form.Visible) return;
+            if (!LicenseShellApi.IsActivated(code))
+            {
+                timer.Stop();
+                form.Close();
+                return;
+            }
+            var seconds = LicenseShellApi.RemainingSeconds(code);
+            if (seconds <= 0)
+            {
+                timer.Stop();
+                form.Close();
+                return;
+            }
+            status.Text = LicenseShellApi.RemainingText(code);
+            warning.Text = LicenseShellApi.ClockWarning();
+        };
+        form.Shown += (_, _) => { timer.Start(); };
+        form.FormClosed += (_, _) => { timer.Stop(); timer.Dispose(); };
+        log("打开功能：" + label + "，剩余：" +
+            LicenseShellApi.RemainingText(code) + Environment.NewLine);
+        form.Show(owner);
+    }
+}
+"""
+
+MAIN_FORM_TAIL = """
+    private void RunPaid(string label, string code, Func<string> action)
+    {
+        UI.ShowPaid(this, label, code, action,
+            text => _log.AppendText(text));
     }
 }
 """
@@ -209,6 +383,17 @@ README = """%(name)s 是 C# 加壳示例。
 4. 扫描 C# 项目，选中 Feature.* 功能 DLL；
 5. 开始加壳，输出绿色包；
 6. 运行 启动器.exe 复制身份码，回「发证」签发，粘回激活。
+
+业务程序接口（由启动器提供，生成到 ShellApi.cs）：
+  LicenseShellApi.IsActivated("report")
+  LicenseShellApi.RemainingSeconds("report")
+  LicenseShellApi.RemainingText("report")
+  LicenseShellApi.StatusMessage()
+  LicenseShellApi.ClockWarning()       // 只返回回拨警告
+  LicenseShellApi.RollbackStrikes()    // 累计异常回拨次数
+  LicenseShellApi.IsRevoked()          // 第三次异常后为 true
+
+示例功能窗口会每秒调用这些接口刷新剩余时间，授权到期后自动关闭。
 """
 
 DOC_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -237,7 +422,8 @@ def document(name=DEFAULT_NAME, free_count=2, paid_count=3):
                      % (code, assembly, assembly, cls))
         refs.append('    <ProjectReference Include="..\\%s\\%s.csproj" />'
                     % (assembly, assembly))
-    free_rows = ["| %s | `MainForm.freeBox` / `RunFree` | 否 | 否 |" % label
+    free_rows = ["| %s | `%s/Free%s.cs` | 否 | 否 |"
+                 % (label, name, _pascal(label))
                  for _code, label in free]
     replacements = {
         "NAME": name,
@@ -286,7 +472,10 @@ def plan(name, free_count=2, paid_count=3):
     free = [(None, label) for label in preset["free"][:free_count]]
     paid = preset["paid"][:paid_count]
     files = [name + "/" + name + ".csproj", name + "/Program.cs",
-             name + "/MainForm.cs"]
+             name + "/MainForm.cs", name + "/ShellApi.cs",
+             name + "/lib/UI.cs"]
+    for _code, label in free:
+        files.append(name + "/Free%s.cs" % _pascal(label))
     for code, label in paid:
         pascal = _pascal(code)
         files.append("Feature.%s/Feature.%s.csproj" % (pascal, pascal))
@@ -314,22 +503,25 @@ def generate(parent, name=DEFAULT_NAME, free_count=2, paid_count=3,
                                     "references": references})
     with open(os.path.join(main_dir, "Program.cs"), "w", encoding="utf-8") as handle:
         handle.write(PROGRAM % {"namespace": namespace})
+    with open(os.path.join(main_dir, "ShellApi.cs"), "w", encoding="utf-8") as handle:
+        handle.write(SHELL_API_SOURCE % {"namespace": namespace})
 
     free_buttons = []
     for _code, label in data["free"]:
         free_buttons.append(
             '        var free%s = new Button { Text = "%s", AutoSize = true };\n'
-            '        free%s.Click += (_, _) => RunFree("%s");\n'
+            '        free%s.Click += (_, _) => Free%s.Run(this);\n'
             '        freeBox.Controls.Add(free%s);\n'
-            % (_pascal(label), label, _pascal(label), label, _pascal(label)))
+            % (_pascal(label), label, _pascal(label), _pascal(label),
+               _pascal(label)))
     paid_buttons = []
     for code, label in data["paid"]:
         pascal = _pascal(code)
         paid_buttons.append(
             '        var %sButton = new Button { Text = "%s", AutoSize = true };\n'
-            '        %sButton.Click += (_, _) => RunPaid("%s", () => new Feature.%s.%sFeature().Run());\n'
+            '        %sButton.Click += (_, _) => RunPaid("%s", "%s", () => new Feature.%s.%sFeature().Run());\n'
             '        paidBox.Controls.Add(%sButton);\n'
-            % (code, label, code, label, pascal, pascal, code))
+            % (code, label, code, label, code, pascal, pascal, code))
     main_form = (MAIN_FORM_HEAD % {
         "name": name, "namespace": namespace,
         "free_buttons": "".join(free_buttons),
@@ -337,6 +529,19 @@ def generate(parent, name=DEFAULT_NAME, free_count=2, paid_count=3,
     }) + MAIN_FORM_TAIL
     with open(os.path.join(main_dir, "MainForm.cs"), "w", encoding="utf-8") as handle:
         handle.write(main_form)
+
+    lib_dir = os.path.join(main_dir, "lib")
+    os.makedirs(lib_dir, exist_ok=True)
+    with open(os.path.join(lib_dir, "UI.cs"), "w", encoding="utf-8") as handle:
+        handle.write(UI_SOURCE % {"namespace": namespace})
+
+    for _code, label in data["free"]:
+        pascal = _pascal(label)
+        with open(os.path.join(main_dir, "Free%s.cs" % pascal), "w",
+                  encoding="utf-8") as handle:
+            handle.write(FREE_CLASS % {"namespace": namespace,
+                                       "pascal": pascal, "title": name,
+                                       "label": label})
 
     for code, label in data["paid"]:
         pascal = _pascal(code)

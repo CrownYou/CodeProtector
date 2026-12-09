@@ -54,6 +54,7 @@ def _load_json(path, what):
 CONFIG = _load_json(CONFIG_PATH, "配置.json")
 PRODUCT = CONFIG.get("product", "sandbox")
 TITLE = CONFIG.get("title") or PRODUCT
+CONTACT = str(CONFIG.get("contact") or "").strip()
 
 # 名字以厂家签名的"产品声明"为准；声明缺失/验不过才退回配置里的标题
 CERTIFICATE = CONFIG.get("certificate")
@@ -104,7 +105,7 @@ def feature_rows(status):
     entitled = {name for name in entitlement.features if name != "core"} if entitlement else set()
     available = set(feature_codes()) - {"core"}
     codes = sorted(available | entitled)
-    now = time.time()
+    now = float(status.get("now") or time.time())
     for code in codes:
         if entitlement and code in entitled:
             if code not in available:
@@ -126,14 +127,23 @@ def feature_rows(status):
 
 
 def status_line(status):
+    warning = status.get("clock_warning") or ""
+    now = float(status.get("now") or time.time())
     if not status.get("ok"):
-        return "未激活：%s" % status.get("message", "")
-    entitlement = status["entitlement"]
-    kind = "试用" if entitlement.is_trial else "正式"
-    if entitlement.is_permanent():
-        return "已激活（%s授权，长期有效）" % kind
-    return "已激活（%s授权）｜整份授权 %s 到期" % (
-        kind, format_date(entitlement.expires_at))
+        if status.get("revoked"):
+            message = status.get("message", "")
+            text = message if message.startswith("已封禁") else "已封禁：" + message
+        else:
+            text = "未激活：%s" % status.get("message", "")
+    else:
+        entitlement = status["entitlement"]
+        kind = "试用" if entitlement.is_trial else "正式"
+        if entitlement.is_permanent(now):
+            text = "已激活（%s授权，长期有效）" % kind
+        else:
+            text = "已激活（%s授权）｜整份授权 %s 到期" % (
+                kind, format_date(entitlement.expires_at))
+    return ("⚠ %s\n%s" % (warning, text)) if warning else text
 
 
 def _paid_features(entitlement):
@@ -141,16 +151,16 @@ def _paid_features(entitlement):
     return [name for name in entitlement.features if name != "core"]
 
 
-def describe_entitlement(entitlement):
+def describe_entitlement(entitlement, now=None):
     names = _paid_features(entitlement)
     lines = ["功能：%s" % ("、".join(names) if names else "（无收费功能）"), ""]
-    now = time.time()
+    now = time.time() if now is None else now
     for name in names:
         expiry = entitlement.feature_expiry(name)
         if expiry is None:
             lines.append("  %s：未包含" % name)
             continue
-        if not entitlement.has(name):
+        if not entitlement.has(name, now=now):
             lines.append("  %s：已过期" % name)
             continue
         if expiry - now > 20 * 365 * 86400:
@@ -184,6 +194,9 @@ def gate_window(status):
              font=("Microsoft YaHei", 15, "bold")).pack(pady=(16, 2))
     tk.Label(root, text="免费功能可以直接体验；收费功能需要授权码。",
              fg="#555").pack()
+    if CONTACT:
+        tk.Label(root, text="您联系厂家的方式：%s" % CONTACT,
+                 fg="#005aa0").pack(pady=(4, 0))
 
     box = tk.Frame(root)
     box.pack(fill="both", expand=True, padx=18, pady=10)
@@ -276,6 +289,9 @@ def license_window():
     root.minsize(560, 480)
 
     tk.Label(root, text=TITLE, font=("Microsoft YaHei", 15, "bold")).pack(pady=(16, 2))
+    if CONTACT:
+        tk.Label(root, text="您联系厂家的方式：%s" % CONTACT,
+                 fg="#005aa0").pack()
     info = tk.Label(root, text="", fg="#333", anchor="w", justify="left")
     info.pack(fill="x", padx=18)
 

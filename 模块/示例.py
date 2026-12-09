@@ -14,7 +14,10 @@ import time
 
 CONTEXT_SOURCE = '''# -*- coding: utf-8 -*-
 """Application-owned context: the shell injects a runner here once."""
+import time
+
 _runner = None
+_status_provider = None
 
 
 class FeatureUnavailable(Exception):
@@ -26,28 +29,103 @@ class FeatureUnavailable(Exception):
         self.reason = reason
 
 
-def configure(runner):
+def configure(runner, status_provider=None):
     """由启动器在跑主程序之前调用一次。"""
-    global _runner
+    global _runner, _status_provider
     _runner = runner
+    _status_provider = status_provider
 
 
 def reset():
-    """测试用：清掉注入的运行器。"""
-    global _runner
+    """测试用：清掉注入的运行器和状态接口。"""
+    global _runner, _status_provider
     _runner = None
+    _status_provider = None
 
 
 def run_feature(code, *args, **kwargs):
     if _runner is None:
         raise RuntimeError("程序没有通过启动器运行：context 还没有注入运行器。")
     return _runner(code, *args, **kwargs)
+
+
+# -- 业务程序可随时调用的授权状态接口 ------------------------------------ #
+def license_status():
+    """返回壳实时计算的授权状态；每次调用都会重新校验。"""
+    if _status_provider is None:
+        raise RuntimeError("程序没有通过启动器运行：授权状态接口不可用。")
+    return _status_provider()
+
+
+def is_activated(feature=None):
+    """整份授权有效，或指定功能当前仍可用。"""
+    status = license_status()
+    if status.get("dev"):
+        return True
+    if not status.get("ok"):
+        return False
+    if not feature:
+        return True
+    entitlement = status.get("entitlement")
+    return bool(entitlement and entitlement.has(
+        feature, now=status.get("now")))
+
+
+def remaining_seconds(feature=None):
+    """剩余秒数；开发模式返回 None，未激活/已到期返回 0。"""
+    status = license_status()
+    if status.get("dev"):
+        return None
+    if not status.get("ok"):
+        return 0
+    entitlement = status.get("entitlement")
+    if entitlement is None:
+        return 0
+    expiry = entitlement.feature_expiry(feature) if feature else entitlement.expires_at
+    if expiry is None:
+        return 0
+    return max(0, int(expiry - status.get("now", time.time())))
+
+
+def remaining_text(feature=None):
+    """给界面显示的剩余时间文字。"""
+    seconds = remaining_seconds(feature)
+    if seconds is None:
+        return "开发模式（不限时）"
+    if seconds <= 0:
+        return "授权已到期"
+    days = max(1, (seconds + 86399) // 86400)
+    return "剩余 %d 天" % days
+
+
+def clock_warning():
+    """只返回回拨警告文字；没有异常时返回空字符串。"""
+    return str(license_status().get("clock_warning") or "")
+
+
+def rollback_strikes():
+    """累计异常回拨次数。"""
+    return int(license_status().get("rollback_strikes", 0) or 0)
+
+
+def is_revoked():
+    """是否已经因第三次异常回拨被封禁。"""
+    return bool(license_status().get("revoked"))
 '''
 
 MAIN_SOURCE = '''# -*- coding: utf-8 -*-
 """{title}：业务程序（示例，由一机一码授权工具生成）。"""
+import os
+import sys
 import tkinter as tk
 from tkinter import messagebox
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_SRC = os.path.join(_HERE, "src")
+_LIB = os.path.join(_HERE, "lib")
+for _path in (_SRC, _LIB):
+    if os.path.isdir(_path) and _path not in sys.path:
+        sys.path.insert(0, _path)
 
 from context import FeatureUnavailable, run_feature
 
@@ -80,6 +158,16 @@ FREE_FUNCTION = '''def free_{code}():
     messagebox.showinfo("{title}", "{button}：示例功能执行成功")
 '''
 
+FREE_SOURCE = '''# -*- coding: utf-8 -*-
+"""{title} 免费功能：{button}。"""
+
+from UI import show_free_message
+
+
+def run():
+    show_free_message("{title}", "{button}：免费功能执行成功")
+'''
+
 PAID_FUNCTION = '''def paid_{code}():
     try:
         return run_feature("{code}")
@@ -87,18 +175,95 @@ PAID_FUNCTION = '''def paid_{code}():
         messagebox.showwarning("该功能未授权", str(error))
 '''
 
+UI_SOURCE = '''# -*- coding: utf-8 -*-
+"""免费功能和收费功能共用的界面渲染。"""
+
+import threading
+import tkinter as tk
+from tkinter import messagebox
+
+from context import license_status, remaining_seconds, remaining_text
+
+
+def show_free_message(title, message):
+    messagebox.showinfo(title, message)
+
+
+def show_paid_window(title, code):
+    try:
+        window = tk.Toplevel()
+    except Exception as error:
+        messagebox.showwarning(title, "无法打开功能窗口：%s" % error)
+        return False
+
+    window.title(title + " - 已激活")
+    window.geometry("460x240")
+    window.minsize(360, 180)
+    window.resizable(True, True)
+    tk.Label(window, text=title, font=("Microsoft YaHei", 14, "bold")).pack(
+        pady=(22, 8))
+    tk.Label(window, text="运行成功", fg="#333").pack(pady=(0, 10))
+    time_label = tk.Label(window, text="正在检查授权…", fg="#0a5a0a")
+    time_label.pack()
+    warning_label = tk.Label(window, text="", fg="#b00000",
+                             wraplength=420, justify="left")
+    warning_label.pack(pady=(6, 0))
+
+    stop = threading.Event()
+
+    def close_window():
+        stop.set()
+        if window.winfo_exists():
+            window.destroy()
+
+    def apply_status(status):
+        if not window.winfo_exists():
+            stop.set()
+            return
+        if not status.get("ok") and not status.get("dev"):
+            stop.set()
+            window.destroy()
+            messagebox.showwarning("授权已到期", "该功能的授权已失效，窗口已关闭。")
+            return
+        seconds = remaining_seconds(code)
+        if seconds is not None and seconds <= 0:
+            stop.set()
+            window.destroy()
+            messagebox.showwarning("授权已到期", "该功能的授权已到期，窗口已关闭。")
+            return
+        time_label.configure(text=remaining_text(code))
+        warning_label.configure(text=status.get("clock_warning") or "")
+
+    def poll():
+        while not stop.wait(1.0):
+            try:
+                status = license_status()
+            except Exception:
+                status = dict(ok=False, message="授权检查失败")
+            try:
+                window.after(0, apply_status, status)
+            except tk.TclError:
+                break
+
+    window.protocol("WM_DELETE_WINDOW", close_window)
+    try:
+        apply_status(license_status())
+    except Exception:
+        close_window()
+        return False
+    threading.Thread(target=poll, name="license-watch-" + code,
+                     daemon=True).start()
+    return True
+'''
+
 FEATURE_SOURCE = '''# -*- coding: utf-8 -*-
 """示例收费功能：{title}。"""
 
-from tkinter import messagebox
+from UI import show_paid_window
 
 
 def run(*_args, **_kwargs):
-    messagebox.showinfo(
-        "{title}",
-        "{title}：示例功能执行成功。\\n\\n"
-        "这段代码在 mod/{code}.bin 里，只有拿到授权才会被解密执行。")
-    return True
+    return show_paid_window("{title}", "{code}")
 '''
 
 README_SOURCE = """{title}（示例程序，由一机一码授权工具生成）
@@ -120,6 +285,18 @@ README_SOURCE = """{title}（示例程序，由一机一码授权工具生成）
   - 主程序在根目录；免费功能直接写在 主程序.py 里；
   - 收费功能是 src/func_<代号>.py，代号就是授权里的功能名，别随便改；
   - 想加收费功能：新建 src/func_<代号>.py，再在 主程序.py 里 run_feature("<代号>")。
+
+业务程序接口（由壳的 context.py 提供，随时可调用）：
+  from context import (clock_warning, is_activated, is_revoked,
+                     remaining_seconds, remaining_text, rollback_strikes,
+                     license_status)
+  is_activated("export")       # 整份授权有效且 export 未到期
+  remaining_seconds("export")  # 剩余秒数；0 表示已到期
+  remaining_text("export")     # 适合直接显示的中文文字
+  clock_warning()              # 只返回回拨警告，正常时为空
+  rollback_strikes()           # 累计异常回拨次数
+  is_revoked()                 # 第三次异常后为 True
+  license_status()             # 完整状态字典，每次调用都会重新校验
 """
 
 PRESETS = [
@@ -178,20 +355,30 @@ def generate(parent_dir, index, free_count, paid_count, overwrite=False,
     if os.path.isdir(target) and os.listdir(target) and not overwrite:
         raise ValueError("目录已存在且不是空的：%s" % target)
     src = os.path.join(target, "src")
+    lib = os.path.join(target, "lib")
     os.makedirs(src, exist_ok=True)
+    os.makedirs(lib, exist_ok=True)
+    with open(os.path.join(lib, "UI.py"), "w", encoding="utf-8") as handle:
+        handle.write(UI_SOURCE)
 
+    free_items = list(enumerate(plan_data["free"], start=1))
     free_functions = "\n".join(
-        FREE_FUNCTION.format(code=code, title=title, button=button)
-        for code, button in plan_data["free"])
+        "from free_%d import run as free_%d" % (index, index)
+        for index, _button in free_items)
     paid_functions = "\n".join(
         PAID_FUNCTION.format(code=code) for code, _label in plan_data["paid"])
     buttons = []
-    for code, button in plan_data["free"]:
+    for index, button in free_items:
         buttons.append('    tk.Button(body, text="%s", width=24,'
-                       ' command=free_%s).pack(pady=3)' % (button, code))
+                       ' command=free_%d).pack(pady=3)' % (button, index))
     for code, label in plan_data["paid"]:
         buttons.append('    tk.Button(body, text="%s（收费）", width=24,'
                        ' command=paid_%s).pack(pady=3)' % (label, code))
+
+    for index, button in free_items:
+        with open(os.path.join(src, "free_%d.py" % index), "w",
+                  encoding="utf-8") as handle:
+            handle.write(FREE_SOURCE.format(title=title, button=button))
 
     with open(os.path.join(target, "context.py"), "w", encoding="utf-8") as handle:
         handle.write(CONTEXT_SOURCE)
@@ -214,18 +401,23 @@ def generate(parent_dir, index, free_count, paid_count, overwrite=False,
             main_path=os.path.join(target, "主程序.py")))
 
     if with_doc:
-        free_table = "\n".join("| %s | `主程序.py` 中的免费函数 | 否 | 否 |" % button
-                               for _code, button in plan_data["free"])
+        free_table = "\n".join("| %s | `src/free_%d.py` | 否 | 否 |"
+                               % (button, index)
+                               for index, button in free_items)
         paid_table = "\n".join("| %s | `%s` | `src/func_%s.py` |"
                                % (label, code, code)
                                for code, label in plan_data["paid"])
         feature_tree = "\n".join("    func_%s.py" % code
                                 for code, _label in plan_data["paid"])
+        free_tree = "\n".join("    free_%d.py" % index
+                              for index, _button in free_items)
         replacements = {
             "TITLE": title,
             "FREE": free_table,
             "PAID": paid_table,
             "FEATURE_TREE": feature_tree,
+            "FREE_TREE": free_tree,
+            "UI_PATH": "lib/UI.py",
             "FEATURE_COUNT": str(len(plan_data["paid"])),
             "FEATURE_CODES": "、".join(code for code, _label in plan_data["paid"]),
             "PAID_LIST": "、".join("%s(%s)" % (label, code)

@@ -41,7 +41,8 @@ def _save(data):
         json.dump(data, handle, ensure_ascii=False, indent=2, sort_keys=True)
 
 
-def register(product, name, features, aliases=None, app_info=None):
+def register(product, name, features, aliases=None, app_info=None,
+             contact=None):
     """加壳成功后调用：记下 标识 → 名称 + 收费功能 + 别名 + 软件信息。"""
     data = load()
     old = data.get(product) or {}
@@ -54,14 +55,22 @@ def register(product, name, features, aliases=None, app_info=None):
     info = dict(old_info)
     if app_info is not None:
         info = dict(app_info)
+    old_contact = str(old.get("contact") or "")
     data[product] = {
         "name": str(name),
         "features": sorted(features),
         "aliases": merged,
         "app_info": info,
+        "contact": old_contact if contact is None else str(contact).strip(),
         "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
     _save(data)
+
+
+def contact_of(product):
+    """返回产品绑定的客户联系方式；没有就返回空字符串。"""
+    record = load().get(product) or {}
+    return str(record.get("contact") or "").strip()
 
 
 def app_info_of(product):

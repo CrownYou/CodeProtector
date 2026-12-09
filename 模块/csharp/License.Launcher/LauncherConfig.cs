@@ -8,6 +8,7 @@ internal sealed class LauncherConfig
     public string product { get; set; } = "";
     public string certificate { get; set; } = "";
     public string main { get; set; } = "";
+    public string contact { get; set; } = "";
     public Dictionary<string, ModuleEntry> modules { get; set; } = new();
 
     public static LauncherConfig Load(string path)

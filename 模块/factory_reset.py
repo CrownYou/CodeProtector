@@ -5,11 +5,12 @@ import sys
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-# 模块/factory_reset.py -> 项目根
-_PROJECT_ROOT = os.path.dirname(os.path.dirname(
-    os.path.abspath(__file__)))
-if _PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, _PROJECT_ROOT)
+# 模块/factory_reset.py -> 模块目录和项目根
+_MODULE_DIR = os.path.dirname(os.path.abspath(__file__))
+_PROJECT_ROOT = os.path.dirname(_MODULE_DIR)
+for _path in (_MODULE_DIR, _PROJECT_ROOT):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
 
 import 重置  # noqa: E402
 

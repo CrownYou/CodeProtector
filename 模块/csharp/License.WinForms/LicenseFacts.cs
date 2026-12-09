@@ -19,17 +19,21 @@ public static class LicenseFacts
         }
         var entitlement = client.Current;
         var kind = entitlement.IsTrial ? "试用" : "正式";
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var now = client.EffectiveNow.ToUnixTimeSeconds();
+        var warning = string.IsNullOrWhiteSpace(client.ClockWarning)
+            ? "" : "⚠ " + client.ClockWarning + "\n";
         if (entitlement.ExpiresAt - now > 20L * 365 * 86400)
-            return $"已激活（{kind}授权，长期有效）";
-        return $"已激活（{kind}授权）｜整份授权 {Date(entitlement.ExpiresAt)} 到期";
+            return warning + $"已激活（{kind}授权，长期有效）";
+        return warning + $"已激活（{kind}授权）｜整份授权 {Date(entitlement.ExpiresAt)} 到期";
     }
 
     public static IReadOnlyList<FeatureRow> Rows(
-        Entitlement entitlement, IEnumerable<string>? allFeatures = null)
+        Entitlement entitlement, IEnumerable<string>? allFeatures = null,
+        DateTimeOffset? nowAt = null)
     {
         var rows = new List<FeatureRow>();
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var nowAtValue = nowAt ?? DateTimeOffset.UtcNow;
+        var now = nowAtValue.ToUnixTimeSeconds();
         var features = (allFeatures ?? entitlement.Features)
             .Concat(entitlement.Features)
             .Where(name => !string.Equals(name, "core", StringComparison.OrdinalIgnoreCase))
@@ -41,7 +45,7 @@ public static class LicenseFacts
             var remaining = Math.Max(0, (int)((expiry - now + 86399) / 86400));
             string status;
             string left;
-            if (!entitlement.Has(feature))
+            if (!entitlement.Has(feature, nowAtValue))
             {
                 status = entitlement.FeatureExpiry(feature) is null ? "未开通" : "已过期";
                 left = "-";
@@ -80,16 +84,17 @@ public static class LicenseFacts
     }
 
     public static IReadOnlyList<ExpiryItem> Upcoming(
-        Entitlement entitlement, int days = 7)
+        Entitlement entitlement, int days = 7, DateTimeOffset? nowAt = null)
     {
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var nowAtValue = nowAt ?? DateTimeOffset.UtcNow;
+        var now = nowAtValue.ToUnixTimeSeconds();
         var limit = days * 86400L;
         var items = new List<ExpiryItem>();
         foreach (var feature in entitlement.Features)
         {
             if (string.Equals(feature, "core", StringComparison.OrdinalIgnoreCase))
                 continue;
-            if (!entitlement.Has(feature)) continue;
+            if (!entitlement.Has(feature, nowAtValue)) continue;
             var expiry = entitlement.FeatureExpiry(feature) ?? entitlement.ExpiresAt;
             var remaining = expiry - now;
             if (remaining <= 0 || remaining > limit) continue;

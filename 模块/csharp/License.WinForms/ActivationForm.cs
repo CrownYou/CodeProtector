@@ -12,15 +12,18 @@ public sealed class ActivationForm : Form
 {
     private readonly LicenseClient _client;
     private readonly string _title;
+    private readonly string _contact;
     private readonly Label _status;
     private readonly TextBox _identity;
     private readonly TextBox _token;
     private readonly Label _path;
 
-    public ActivationForm(LicenseClient client, string productTitle)
+    public ActivationForm(LicenseClient client, string productTitle,
+        string contact = "")
     {
         _client = client;
         _title = productTitle;
+        _contact = contact ?? "";
         Text = productTitle + " - 激活";
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -43,10 +46,11 @@ public sealed class ActivationForm : Form
             Dock = DockStyle.Fill,
             Padding = new Padding(18),
             ColumnCount = 1,
-            RowCount = 11
+            RowCount = 12
         };
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));   // heading
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));   // subtitle
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));   // contact
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));   // identity label
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 34F)); // identity box
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));   // copy button
@@ -71,6 +75,14 @@ public sealed class ActivationForm : Form
             AutoSize = true,
             ForeColor = Color.FromArgb(85, 85, 85),
             Margin = new Padding(0, 0, 0, 10)
+        });
+        root.Controls.Add(new Label
+        {
+            Text = string.IsNullOrWhiteSpace(_contact)
+                ? "" : "您联系厂家的方式：" + _contact,
+            AutoSize = true,
+            ForeColor = Color.FromArgb(0, 90, 160),
+            Margin = new Padding(0, 0, 0, 8)
         });
 
         root.Controls.Add(new Label

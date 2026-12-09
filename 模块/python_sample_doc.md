@@ -19,7 +19,7 @@
 | 运行器契约 | `f"{软件目录}/context.py"`，必须和主程序同目录 | `@@TITLE@@/context.py` |
 | 收费功能 | `f"src/func_{代号}.py"`，入口 `def run()` | @@PAID_PATHS@@ |
 | 功能代号 | `f"{功能文件名.removeprefix('func_').removesuffix('.py')}"` | @@FEATURE_CODES@@ |
-| 免费功能 | `f"{软件目录}/主程序.py"` 中的免费函数 | @@FREE_LIST@@ |
+| 免费功能 | `f"src/free_<序号>.py"`，入口 `def run()` | @@FREE_LIST@@ |
 | 是否 import 启动器 | **禁止** | 没有 |
 | 是否读授权文件 | **禁止** | 没有 |
 | 是否自己调 `context.configure` | **禁止**（测试除外） | 没有 |
@@ -72,6 +72,9 @@ python -m py_compile 主程序.py context.py src\func_*.py
   context.py          壳注入运行器的契约文件
   src/
 @@FEATURE_TREE@@
+@@FREE_TREE@@
+  lib/
+    UI.py             免费/收费功能共用的界面渲染
   说明.txt            生成时的简短说明
   开发文档.md          本文档
 ```
@@ -86,6 +89,11 @@ python -m py_compile 主程序.py context.py src\func_*.py
   配置.json            产品标识/公钥声明/主程序映射
   main.bin             主程序加密后的文件
   程序密钥.bin         主程序解密密钥
+  src/
+    free_*.py          免费功能，单独文件，明文
+    辅助模块.py         主程序/功能依赖的模块，明文
+  lib/UI.py            免费功能/收费功能共用的界面
+  data/、图片等        依赖文件，按相对路径复制
   mod/
     <代号>.bin         每个收费功能的加密文件
   授权/
@@ -97,9 +105,12 @@ python -m py_compile 主程序.py context.py src\func_*.py
 
 | 文件 | 作用 | 谁维护 |
 |---|---|---|
-| `主程序.py` | 免费功能、收费按钮、窗口、业务入口 | 开发者 |
+| `主程序.py` | 按钮、窗口、业务入口；导入 `free_*` 和 `func_*` | 开发者 |
 | `context.py` | 保存壳注入的 runner；提供 `run_feature()` | 开发者/壳契约 |
+| `src/free_<序号>.py` | 单个免费功能，入口 `run()`，明文发布 | 开发者 |
 | `src/func_<代号>.py` | 单个收费功能的实现，入口 `run()` | 开发者 |
+| `src/其他模块.py` | 辅助模块，随依赖复制进 dist | 开发者 |
+| `lib/UI.py` | 免费/收费功能共用的界面渲染 | 开发者 |
 | `说明.txt` | 生成器写的上手步骤 | 生成器 |
 | `开发文档.md` | 本文档 | 生成器 |
 | `启动器.py` | 验授权、解密主程序、加载功能 | 加壳工具生成 |
@@ -111,6 +122,48 @@ python -m py_compile 主程序.py context.py src\func_*.py
 
 ---
 
+## 1.1 目录规范
+
+### 1.1.1 推荐结构
+
+```text
+我的软件/
+  主程序.py            业务入口，def main()
+  context.py           壳注入契约
+  requirements.txt     第三方依赖清单
+  src/
+    free_*.py          免费功能，单独文件
+    func_*.py          收费功能，单独文件
+    ui.py              自己写的共享界面代码
+    helpers.py         自己写的辅助模块
+    ui/                或做成包
+      __init__.py
+      window.py
+  assets/              图片、图标等
+  data/                JSON、SQLite 等数据文件
+```
+
+### 1.1.2 不推荐放源码的目录
+
+| 目录 | 常规用途 | 是否放业务源码 |
+|---|---|---|
+| `bin/` | 可执行文件、构建产物 | 不推荐 |
+| `obj/` | 编译中间文件 | 不推荐 |
+| `build/` | 构建输出 | 不推荐 |
+| `dist/` | 打包产物 | 不推荐 |
+| `__pycache__/` | Python 缓存 | 不推荐 |
+| `.venv/`、`venv/` | 虚拟环境 | 不推荐 |
+
+### 2.3 `src/` 和 `lib/` 的区别
+
+- `src/`：项目自己的源代码，最推荐；
+- `lib/`：第三方库或公共库，也可以放共享模块，但不是 Python 的标准源码目录；
+- 自己写的 UI 更推荐 `src/ui.py` 或 `src/ui/`。
+
+> 本示例生成器把共享 UI 放在 `lib/UI.py`，**仅用于演示“依赖文件夹是否会被打包”**，不是必须遵循的目录规范。正式项目建议放到 `src/UI.py` 或 `src/ui/`。
+
+---
+
 ## 2. 四个角色
 
 | 角色 | 文件 | 职责 | 不负责什么 |
@@ -118,7 +171,8 @@ python -m py_compile 主程序.py context.py src\func_*.py
 | 壳（启动器） | `启动器.py` | 验授权、注入 runner、解密主程序 | 不画业务界面 |
 | 授权核心 | `授权核心.py` / `licensing/` | 激活窗口、功能状态、token 校验 | 不执行业务 |
 | 契约 | `context.py` | 保存 runner，暴露 `run_feature` | 不读私钥/授权文件 |
-| 业务 | `主程序.py` | 所有窗口、按钮、免费功能 | 不验签、不解密 |
+| 业务 | `主程序.py` | 窗口、按钮、调用免费功能和收费功能 | 不验签、不解密 |
+| 免费功能 | `src/free_<序号>.py` | 免费逻辑，入口 `run()` | 不检查授权 |
 | 收费功能 | `src/func_<代号>.py` | 真正的收费逻辑，入口 `run()` | 不检查授权 |
 
 ---
@@ -215,12 +269,12 @@ class FeatureUnavailable(Exception):
 
 只捕获 `FeatureUnavailable`，不要吞掉后伪造成功。
 
-### 4.3 `configure(runner)` / `reset()`
+### 4.3 `configure(runner, status_provider=None)` / `reset()`
 
 | 函数 | 谁调用 | 作用 |
 |---|---|---|
-| `configure(runner)` | 启动器在跑主程序前调用一次 | 注入 runner |
-| `reset()` | 测试 | 清掉 runner |
+| `configure(runner, status_provider=None)` | 启动器在跑主程序前调用一次 | 注入 runner 和授权状态接口 |
+| `reset()` | 测试 | 清掉 runner 和状态接口 |
 | `run_feature()` | 业务 | 通过 runner 执行收费功能 |
 
 业务代码**不要**自己调 `configure()`；只有测试才用。
@@ -233,22 +287,197 @@ class FeatureUnavailable(Exception):
 - 由 `configure()` 写入；
 - 测试时可临时注入假函数。
 
+### 4.5 授权状态 / 剩余时间接口
+
+业务程序**不关闭**时，也可以随时查询授权是否还有效。每次调用都会让壳重新校验，不使用启动时的缓存。
+
+#### 函数签名
+
+| 接口 | 返回类型 | 返回值示例 | 中文含义 |
+|---|---|---|---|
+| `license_status()` | `dict` | `{"ok": True, "message": "授权有效", "entitlement": ...}` | 完整授权状态快照，含是否有效、授权对象、剩余天数和回拨状态 |
+| `is_activated(feature: str \| None = None)` | `bool` | `True` / `False` | 整份授权当前有效，或指定功能当前仍可用 |
+| `remaining_seconds(feature: str \| None = None)` | `int \| None` | `604800`、`0`、`None` | 剩余秒数；`0` 表示到期/未开通，`None` 表示开发模式 |
+| `remaining_text(feature: str \| None = None)` | `str` | `"剩余 7 天"`、`"授权已到期"`、`"开发模式（不限时）"` | 可直接显示在界面上的中文剩余时间 |
+| `clock_warning()` | `str` | `""`、`"检测到第 1 次异常回拨；..."` | 只返回异常回拨警告；正常时为空字符串 |
+| `rollback_strikes()` | `int` | `0`、`1`、`2`、`3` | 累计异常回拨次数；第三次会触发封禁 |
+| `is_revoked()` | `bool` | `True` / `False` | 是否已因第三次异常回拨被封禁 |
+
+`feature` 不传时表示**整份授权**；传入功能代号时表示**该功能**。
+
+#### `license_status()`
+
+返回完整状态字典，常用字段：
+
+```python
+{
+    "ok": True,                 # bool，整份授权是否有效
+    "message": "授权有效",       # str，给用户看的说明
+    "entitlement": <Entitlement>, # 授权对象；未激活时为 None
+    "kind": "paid",             # "paid" 或 "trial"
+    "is_trial": False,          # bool
+    "days_left": 7,             # int
+    "permanent": False,         # bool
+    "now": 1790000000.0,        # 壳计算的有效时间（UTC 秒）
+    "clock_warning": "",        # str，前两次异常回拨的警告
+    "rollback_strikes": 0,      # int，累计异常回拨次数
+    "revoked": False,           # bool，第三次异常后为 True
+    "summary": "正式授权，剩余 7 天"  # str
+}
+```
+
+未激活时示例：
+
+```python
+{
+    "ok": False,
+    "message": "尚未激活",
+    "entitlement": None,
+    "activated": False
+}
+```
+
+开发模式示例：
+
+```python
+{
+    "ok": True,
+    "dev": True,
+    "message": "开发模式",
+    "entitlement": None
+}
+```
+
+`license_status()` 返回的是“当前这一刻”的状态；不要缓存结果后长期使用。
+
+#### `is_activated(feature=None)`
+
+```python
+if not is_activated():
+    print("整份授权无效")          # 整份授权不可用
+
+if not is_activated("export"):
+    print("export 功能未开通或已到期")  # 指定收费功能不可用
+```
+
+返回 `True` 的条件：
+
+- 整份授权有效；
+- 如果传了 `feature`，该功能仍在有效期内；
+- 开发模式直接返回 `True`。
+
+#### `remaining_seconds(feature=None)`
+
+```python
+seconds = remaining_seconds("report")
+if seconds is None:
+    text = "开发模式"
+elif seconds <= 0:
+    text = "授权已到期"
+else:
+    text = "剩余 %d 秒" % seconds
+```
+
+| 返回值 | 含义 |
+|---|---|
+| `604800` | 还剩 7 天 |
+| `0` | 已到期、未激活或功能未开通 |
+| `None` | 开发模式，不受授权时间限制 |
+
+#### `remaining_text(feature=None)`
+
+适合直接放到标签、状态栏：
+
+```python
+from context import remaining_text
+
+# 返回可直接显示的中文文字
+label.configure(text=remaining_text("export"))
+```
+
+| 返回值示例 | 场景 |
+|---|---|
+| `"剩余 7 天"` | 正常有效 |
+| `"授权已到期"` | `0` 秒 |
+| `"开发模式（不限时）"` | 开发模式 |
+
+#### `clock_warning()` / `rollback_strikes()` / `is_revoked()`
+
+只读取异常回拨相关状态，不包含“正式授权，剩余 N 天”这类普通状态文字：
+
+```python
+from context import clock_warning, is_revoked, rollback_strikes
+
+# 只取异常回拨警告，不包含普通授权状态
+warning = clock_warning()
+if warning:
+    warning_label.configure(text=warning)   # 显示回拨警告
+
+# 累计异常次数：0 / 1 / 2 / 3
+if rollback_strikes() >= 2:
+    hint.configure(text="再发生一次异常回拨将停止收费授权")
+
+# 第三次异常后为 True，收费功能应停用，免费功能保留
+if is_revoked():
+    paid_button.configure(state="disabled")
+```
+
+| 接口 | 说明 |
+|---|---|
+| `clock_warning()` | 只返回回拨警告；正常时返回 `""` |
+| `rollback_strikes()` | 累计异常回拨次数，第三次为 `3` |
+| `is_revoked()` | 第三次异常回拨后为 `True`，收费功能应停用；免费功能保留 |
+
+#### 完整用法
+
+```python
+from context import (clock_warning, is_activated, is_revoked,
+                     remaining_seconds, remaining_text)
+
+# 指定收费功能当前是否可用
+if not is_activated("export"):
+    messagebox.showwarning("功能不可用", "授权已到期")
+else:
+    # 显示剩余天数和回拨警告
+    status_label.configure(text=remaining_text("export"))
+    warning_label.configure(text=clock_warning())
+    # 第三次异常回拨后封禁收费功能
+    if is_revoked():
+        status_label.configure(text="授权已封禁")
+```
+
+示例程序的功能窗口会每秒调用这些接口；期限到了自动关闭窗口。业务代码也可以在自己的 `after()` / 定时器里使用同样的方式。
+
 ---
 
 ## 5. 文件与对象参考
 
-### 5.1 `主程序.py`
+### 5.1 `主程序.py` 与免费功能文件
 
-#### 5.1.1 免费函数
+#### 5.1.1 免费功能
+
+免费功能单独放在 `src/free_<序号>.py`，例如：
 
 ```python
-def free_balance():
-    messagebox.showinfo("@@TITLE@@", "看余额：示例功能执行成功")
+# src/free_1.py
+from tkinter import messagebox
+
+def run():
+    messagebox.showinfo("@@TITLE@@", "看余额：免费功能执行成功")
+```
+
+主程序里自动生成：
+
+```python
+from free_1 import run as free_1
+
+tk.Button(body, text="看余额", command=free_1)
 ```
 
 | 成员 | 说明 |
 |---|---|
-| `free_balance` | 免费功能，直接执行，不加载 `mod/*.bin` |
+| `src/free_1.py` | 免费功能文件，明文发布 |
+| `run()` | 免费功能入口；主程序用别名导入 |
 | `messagebox.showinfo` | 弹出信息框；父窗口可省略 |
 
 免费功能不要写成 `func_*.py`，也不要走 `run_feature`。
@@ -488,8 +717,45 @@ context.configure(lambda code, *args, **kwargs: print("fake:", code))
 - 私钥；
 - Python 厂家工具；
 - 发证数据库；
-- 原始 `src/func_*.py`；
+- 原始 `src/func_*.py` 中未选中的收费代码（当前会作为明文依赖复制，构建日志会提示；不想发布就移出源码目录）；
 - 源码。
+
+### 9.3.1 会打包和不会打包的目录/文件
+
+#### 会进入 dist
+
+| 路径/文件 | 说明 |
+|---|---|
+| `src/free_*.py` | 免费功能，单独文件，明文 |
+| `src/其他辅助模块.py` | 主程序/功能 import 的辅助模块，明文 |
+| `src/func_*.py` 中**未选中**的文件 | 作为明文依赖复制，构建日志会逐条提示 |
+| `lib/UI.py` | 免费/收费功能共用的界面渲染 |
+| 程序根目录、`src/`、`lib/` 下的数据文件 | 图片、JSON、数据库、配置等按相对路径复制 |
+| `requirements.txt` | 第三方依赖清单，原样复制 |
+| `context.py` | 壳注入契约 |
+| `licensing/` | 授权库副本 |
+| `主程序.py` | 加密成 `main.bin` |
+| 选中的 `src/func_*.py` | 加密成 `mod/<代号>.bin`，原文件不复制 |
+| 启动器/授权核心/查看器/配置 | 加壳工具生成 |
+
+其他普通目录（例如 `assets/`、`data/`、`plugins/`）默认也会按相对路径复制。
+
+#### 不会进入 dist
+
+| 路径/文件 | 原因 |
+|---|---|
+| `bin/`、`obj/` | 构建输出目录，打包时明确跳过 |
+| `dist/`、`build/` | 构建输出目录 |
+| `__pycache__/`、`*.pyc`、`*.pyo` | Python 缓存 |
+| `.git/`、`.idea/`、`.venv/`、`venv/`、`node_modules/` | 开发环境/依赖目录 |
+| `主程序.py` 源文件 | 已加密成 `main.bin` |
+| 选中的 `src/func_*.py` 源文件 | 已加密成 `mod/*.bin` |
+| `*_private.pem`、`*.p12`、`*.pfx` | 私钥/证书，禁止进入客户包 |
+| 输出目录自身 | 避免递归复制 |
+| 未安装的第三方 pip 包 | 只复制 `requirements.txt`，客户环境仍需安装 |
+| Python 解释器 | 不随包复制 |
+
+> `bin/UI.py` **不会被打包**。共享模块请放在 `lib/`、`src/` 或项目根目录。
 
 ### 9.4 客户续期
 
@@ -617,4 +883,4 @@ PACKED_FEATURE=mod/<code>.bin
 - [ ] 未勾选功能仍失败；
 - [ ] `授权查看.pyw` 显示功能和剩余天数；
 - [ ] 续期后重启生效；
-- [ ] 交付目录没有私钥/源码/原始 `func_*.py`。
+- [ ] 交付目录没有私钥/源码；确认未选中的 `func_*.py` 不是收费代码（它们会作为明文依赖复制）；

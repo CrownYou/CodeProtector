@@ -9,6 +9,7 @@ public sealed class LicenseStatusForm : Form
 {
     private readonly LicenseClient _client;
     private readonly string _title;
+    private readonly string _contact;
     private readonly Label _status;
     private readonly ListView _features;
     private readonly TextBox _identity;
@@ -17,10 +18,11 @@ public sealed class LicenseStatusForm : Form
     private readonly IReadOnlyList<string> _allFeatures;
 
     public LicenseStatusForm(LicenseClient client, string productTitle,
-        IEnumerable<string>? allFeatures = null)
+        IEnumerable<string>? allFeatures = null, string contact = "")
     {
         _client = client;
         _title = productTitle;
+        _contact = contact ?? "";
         _allFeatures = (allFeatures ?? Array.Empty<string>()).ToList();
         Text = productTitle + " - 授权状态";
         StartPosition = FormStartPosition.CenterScreen;
@@ -42,9 +44,10 @@ public sealed class LicenseStatusForm : Form
             Dock = DockStyle.Fill,
             Padding = new Padding(18),
             ColumnCount = 1,
-            RowCount = 11
+            RowCount = 12
         };
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));   // heading
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));   // contact
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));   // status
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 30F)); // feature list
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));   // identity label
@@ -63,6 +66,14 @@ public sealed class LicenseStatusForm : Form
             AutoSize = true,
             Font = new Font("Microsoft YaHei UI", 15F, FontStyle.Bold),
             Margin = new Padding(0, 0, 0, 4)
+        });
+        root.Controls.Add(new Label
+        {
+            Text = string.IsNullOrWhiteSpace(_contact)
+                ? "" : "您联系厂家的方式：" + _contact,
+            AutoSize = true,
+            ForeColor = Color.FromArgb(0, 90, 160),
+            Margin = new Padding(0, 0, 0, 6)
         });
 
         _status = new Label
@@ -164,7 +175,7 @@ public sealed class LicenseStatusForm : Form
         _features.Items.Clear();
         if (_client.Current is { } entitlement)
         {
-            foreach (var row in LicenseFacts.Rows(entitlement, _allFeatures))
+            foreach (var row in LicenseFacts.Rows(entitlement, _allFeatures, _client.EffectiveNow))
             {
                 var item = new ListViewItem(row.Feature);
                 item.SubItems.Add(row.Status);

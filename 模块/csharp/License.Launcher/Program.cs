@@ -80,7 +80,7 @@ internal static class Program
         }
     }
 
-    private static (LauncherConfig Config, LicenseClient Client, string Title) Prepare()
+    private static (LauncherConfig Config, LicenseClient Client, string Title, string Contact) Prepare()
     {
         if (string.IsNullOrWhiteSpace(ProductKey.Pem) ||
             string.IsNullOrWhiteSpace(ProductKey.ProgramKey))
@@ -106,21 +106,21 @@ internal static class Program
 
         var client = new LicenseClient(config.product, ProductKey.Pem, baseDir);
         client.Initialize();
-        return (config, client, title);
+        return (config, client, title, config.contact ?? "");
     }
 
     private static int RunViewer()
     {
-        var (config, client, title) = Prepare();
-        Application.Run(new LicenseStatusForm(client, title, config.modules.Keys));
+        var (config, client, title, contact) = Prepare();
+        Application.Run(new LicenseStatusForm(client, title, config.modules.Keys, contact));
         return 0;
     }
 
     private static int RunExpiryReminder()
     {
-        var (config, client, title) = Prepare();
+        var (config, client, title, contact) = Prepare();
         if (!client.Status.Valid || client.Current is null) return 0;
-        var items = LicenseFacts.Upcoming(client.Current, 7);
+        var items = LicenseFacts.Upcoming(client.Current, 7, client.EffectiveNow);
         if (items.Count == 0) return 0;
         MessageBox.Show(LicenseFacts.DescribeUpcoming(items),
             "授权即将到期", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -129,9 +129,9 @@ internal static class Program
 
     private static int RunActivation()
     {
-        var (config, client, title) = Prepare();
+        var (config, client, title, contact) = Prepare();
         if (client.Status.Valid) return 0;
-        using var activation = new ActivationForm(client, title);
+        using var activation = new ActivationForm(client, title, contact);
         var result = activation.ShowDialog();
         if (result == DialogResult.OK) return 0;
         if (result == DialogResult.No) return 10;   // free mode
@@ -171,7 +171,9 @@ internal static class Program
     private static int Run()
     {
         var baseDir = AppContext.BaseDirectory;
-        var (config, client, title) = Prepare();
+        var (config, client, title, contact) = Prepare();
+        ShellApi.Attach(client);
+        var justActivated = false;
         if (!client.Status.Valid)
         {
             // 激活窗口必须运行在子进程里，否则主程序稍后调用
@@ -181,6 +183,7 @@ internal static class Program
             if (activation != 0 && activation != 10) return 3;
             if (activation == 0)
             {
+                justActivated = true;
                 client.Initialize();
                 if (!client.Status.Valid)
                 {
@@ -192,8 +195,9 @@ internal static class Program
             // activation == 10：免费体验，继续加载主程序，功能 DLL 会被 Resolving 拒绝。
         }
 
-        if (client.Status.Valid && client.Current is not null &&
-            LicenseFacts.Upcoming(client.Current, 7).Count > 0)
+        if (!justActivated &&
+            client.Status.Valid && client.Current is not null &&
+            LicenseFacts.Upcoming(client.Current, 7, client.EffectiveNow).Count > 0)
         {
             // 提醒窗口也放在子进程里，保证主程序仍是本进程第一个 WinForms 初始化。
             ShowExpiryInChildProcess();

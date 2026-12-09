@@ -27,6 +27,12 @@ if not os.path.isdir(os.path.join(HERE, "licensing")):
     print("请用打包工具重新生成（打包时会自动把库复制进来）：%s" % HERE)
     raise SystemExit(1)
 sys.path.insert(0, HERE)                                  # licensing + context + 授权核心
+SRC_DIR = os.path.join(HERE, "src")
+if os.path.isdir(SRC_DIR):
+    sys.path.insert(0, SRC_DIR)                           # 辅助模块 / 免费功能
+LIB_DIR = os.path.join(HERE, "lib")
+if os.path.isdir(LIB_DIR):
+    sys.path.insert(0, LIB_DIR)                           # 共享 UI
 
 import 授权核心 as core  # noqa: E402
 from licensing import featurekit  # noqa: E402
@@ -114,7 +120,7 @@ def feature_runner(code, *args, **kwargs):
             reason = "尚未激活"
         else:
             entitlement = status["entitlement"]
-            state = entitlement.feature_status(code)
+            state = entitlement.feature_status(code, now=status.get("now"))
             if state == "expired":
                 reason = "功能已到期（%s）" % core.format_date(
                     entitlement.feature_expiry(code))
@@ -127,7 +133,14 @@ def feature_runner(code, *args, **kwargs):
     return load_feature(code).run(*args, **kwargs)
 
 
-context.configure(feature_runner)          # ← 组合根注入：只注入这一次
+def shell_status():
+    """业务程序随时查询授权状态；每次调用都会重新校验。"""
+    if DEV_MODE:
+        return {"ok": True, "dev": True, "message": "开发模式", "entitlement": None}
+    return DEVICE.status()
+
+
+context.configure(feature_runner, shell_status)          # ← 组合根注入：只注入这一次
 
 
 # --------------------------------------------------------------------------- #

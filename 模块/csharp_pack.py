@@ -83,7 +83,7 @@ def build_launcher(public_pem, program_key, output, product, title, main_dll,
     """在临时目录编译一个写死产品公钥/程序密钥的启动器，self-contained。"""
     temp = tempfile.mkdtemp(prefix="cs-launcher-")
     try:
-        for name in ("Program.cs", "LauncherConfig.cs"):
+        for name in ("Program.cs", "LauncherConfig.cs", "ShellApi.cs"):
             shutil.copyfile(os.path.join(LAUNCHER_DIR, name),
                             os.path.join(temp, name))
         with open(os.path.join(temp, "ProductKey.cs"), "w", encoding="utf-8") as handle:
@@ -173,7 +173,8 @@ def write_viewer_launcher(output):
     return path
 
 
-def write_config(output, product, title, certificate, main_dll, modules):
+def write_config(output, product, title, certificate, main_dll, modules,
+                 contact=""):
     config = {
         "v": 1,
         "product": product,
@@ -181,19 +182,23 @@ def write_config(output, product, title, certificate, main_dll, modules):
         "certificate": certificate,
         "main": main_dll,
         "modules": modules,
+        "contact": str(contact or "").strip(),
     }
     with open(os.path.join(output, "配置.json"), "w", encoding="utf-8") as handle:
         json.dump(config, handle, ensure_ascii=False, indent=2)
 
 
 def pack(project, name, private_key, output, module_files, publish=True,
-         aliases=None, app_info=None, password=None):
+         aliases=None, app_info=None, password=None, contact=None):
     """module_files: [(code, assembly, path)]；完成绿色包输出。"""
     issuer, _resolved, status, _detail = 密钥.load_issuer(
         product_id(name), private_key, password=password)
     product = issuer.product
-    if status in ("unbound", "missing"):
-        密钥.bind_public(product, 密钥.remember_public(name, issuer))
+    if status == "missing":
+        raise ValueError("公钥绑定内容不可用，请回到加壳页使用换绑功能。")
+    if status == "unbound":
+        密钥.remember_public(name, issuer)
+        密钥.bind_public(product, issuer.public_key_pem())
     work = tempfile.mkdtemp(prefix="cs-pack-")
     try:
         app_publish = os.path.join(work, "app")
@@ -222,6 +227,12 @@ def pack(project, name, private_key, output, module_files, publish=True,
         modules = {}
         module_dir = os.path.join(output, "dll")
         os.makedirs(module_dir, exist_ok=True)
+        selected_names = {os.path.basename(path) for _c, _a, path in module_files}
+        plain_features = sorted(
+            item for item in os.listdir(output)
+            if item.startswith("Feature.")
+            and item.endswith(".dll")
+            and item not in selected_names)
         for code, assembly, path in module_files:
             filename = os.path.basename(path)
             source = os.path.join(output, filename)
@@ -237,6 +248,8 @@ def pack(project, name, private_key, output, module_files, publish=True,
             modules[code] = {"code": code, "assembly": assembly,
                              "file": "dll/" + encrypted, "name": code}
 
+        # 未选中的 Feature DLL 按依赖保留在 dist 中，构建日志会提示。
+
         program_key = os.urandom(32)
         encrypt_module(os.path.join(output, main_dll),
                        os.path.join(output, main_dll), "main", program_key)
@@ -244,7 +257,8 @@ def pack(project, name, private_key, output, module_files, publish=True,
         if os.path.exists(main_pdb):
             os.remove(main_pdb)
         certificate = issuer.product_statement(name)
-        write_config(output, product, name, certificate, main_dll, modules)
+        write_config(output, product, name, certificate, main_dll, modules,
+                     contact=contact)
         launcher = build_launcher(issuer.public_key_pem().decode("ascii"),
                                   program_key, output, product, name, main_dll,
                                   modules, app_info=app_info)
@@ -253,9 +267,10 @@ def pack(project, name, private_key, output, module_files, publish=True,
             os.replace(launcher, target_launcher)
         write_viewer_launcher(output)
         产品登记.register(product, name, sorted(modules),
-                         aliases=aliases or {}, app_info=app_info)
+                         aliases=aliases or {}, app_info=app_info,
+                         contact=contact)
         return {"output": output, "product": product, "launcher": target_launcher,
-                "modules": modules}
+                "modules": modules, "plain_features": plain_features}
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

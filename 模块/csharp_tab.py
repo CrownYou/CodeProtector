@@ -260,6 +260,7 @@ class CSharpPackTab(ttk.Frame):
         self.main_var = tk.StringVar()
         self.name_var = tk.StringVar()
         self.id_var = tk.StringVar(value="（填名称后自动生成）")
+        self.contact_var = tk.StringVar()
         self.key_var = tk.StringVar()
         self.key_password_var = tk.StringVar()
         self.build_var = tk.StringVar()
@@ -285,7 +286,8 @@ class CSharpPackTab(ttk.Frame):
 
         self.scan_button = None  # 在功能表格右侧的按钮组里创建
 
-        box = ttk.LabelFrame(self, text="功能 DLL（代号 / 别名 / 文件）", padding=8)
+        box = ttk.LabelFrame(self, text="收费功能 DLL（代号 / 别名 / 文件）",
+                             padding=8)
         box.pack(fill="both", expand=False)
         self.tree = ttk.Treeview(box, columns=("code", "alias", "file"),
                                  show="headings", height=4)
@@ -312,12 +314,12 @@ class CSharpPackTab(ttk.Frame):
                    command=self.remove_selected).pack(fill="x")
 
         box2 = ttk.LabelFrame(
-            self, text="其他 DLL（可登记为功能；不在这里也能手动选文件）",
+            self, text="其他 DLL（可登记为收费功能；不在这里也能手动选文件）",
             padding=8)
         box2.pack(fill="both", expand=False, pady=(8, 0))
         self.cand_list = tk.Listbox(box2, height=2)
         self.cand_list.pack(side="left", fill="both", expand=True)
-        ttk.Button(box2, text="登记为功能", command=self.add_feature).pack(
+        ttk.Button(box2, text="登记为收费功能", command=self.add_feature).pack(
             side="left", fill="y", padx=(8, 0))
         ttk.Button(box2, text="手动添加…", command=self.add_manual).pack(
             side="left", fill="y", padx=(8, 0))
@@ -353,6 +355,14 @@ class CSharpPackTab(ttk.Frame):
         ttk.Label(form, text="输出目录：").grid(row=6, column=0, sticky="w")
         _PathRow(form, self.build_var, "dir", "选择输出目录").grid(
             row=6, column=1, columnspan=2, sticky="ew", padx=6, pady=2)
+        ttk.Label(form, text="客户联系您的方法：").grid(
+            row=7, column=0, sticky="w")
+        ttk.Entry(form, textvariable=self.contact_var).grid(
+            row=7, column=1, columnspan=2, sticky="ew", padx=6, pady=2)
+        ttk.Label(form,
+                  text="与产品名称绑定；下次同一产品加壳会自动显示，并显示在启动器/授权查看器里。",
+                  foreground="#666").grid(row=8, column=0, columnspan=3,
+                                          sticky="w", padx=6)
 
         pack_row = ttk.Frame(self)
         pack_row.pack(fill="x", pady=8)
@@ -404,6 +414,8 @@ class CSharpPackTab(ttk.Frame):
     def _update_id(self, *_args):
         name = self.name_var.get().strip()
         self.id_var.set(打包.product_id(name) if name else "（填名称后自动生成）")
+        self.contact_var.set(
+            产品登记.contact_of(打包.product_id(name)) if name else "")
         if name and not getattr(self, "_clearing", False):
             product = 打包.product_id(name)
             self.app_info = 产品登记.app_info_of(product)
@@ -734,6 +746,54 @@ class CSharpPackTab(ttk.Frame):
             self.app_info.get("version", ""),
             "已设置" if self.app_info.get("icon") else "未设置"))
 
+    def _confirm_rebind(self, product, name, private_path, issuer, detail):
+        """私钥和绑定公钥不一致时，提供换绑确认窗口。"""
+        bound = 密钥.bound_public(product) or "（未记录）"
+        fingerprint = 密钥.public_fingerprint(issuer.public_key_pem())
+        win = tk.Toplevel(self)
+        win.title("换绑公钥")
+        win.transient(self)
+        win.resizable(False, False)
+        win.grab_set()
+
+        body = ttk.Frame(win, padding=16)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text="私钥和当前绑定的公钥不一致",
+                  font=("Microsoft YaHei UI", 12, "bold")).pack(anchor="w")
+        ttk.Label(
+            body,
+            text=("当前绑定：\n%s\n\n"
+                  "新私钥：\n%s\n\n"
+                  "新公钥指纹：%s\n\n"
+                  "换绑后，旧公钥签发的授权码将无法在新启动器中验证；\n"
+                  "旧客户需要用新私钥重新签发授权码。\n\n"
+                  "是否把这把私钥绑定为产品「%s」的新公钥？")
+                 % (bound, private_path, fingerprint, name),
+            justify="left", wraplength=540).pack(anchor="w", pady=(10, 12))
+        if detail:
+            ttk.Label(body, text=detail, foreground="#b06000",
+                      justify="left", wraplength=540).pack(anchor="w")
+        result = {"ok": False}
+
+        def do_rebind():
+            try:
+                密钥.remember_public(name, issuer)
+                密钥.bind_public(product, issuer.public_key_pem())
+            except OSError as error:
+                messagebox.showerror("换绑失败", str(error), parent=win)
+                return
+            result["ok"] = True
+            win.destroy()
+
+        buttons = ttk.Frame(body)
+        buttons.pack(fill="x", pady=(14, 0))
+        ttk.Button(buttons, text="确认换绑并继续",
+                   command=do_rebind).pack(side="left")
+        ttk.Button(buttons, text="取消", command=win.destroy).pack(
+            side="left", padx=8)
+        win.wait_window()
+        return result["ok"]
+
     def do_pack(self):
         project = self.main_var.get().strip().strip('"')
         name = self.name_var.get().strip()
@@ -752,6 +812,27 @@ class CSharpPackTab(ttk.Frame):
         if not output:
             messagebox.showwarning("缺输出", "选择输出目录。")
             return
+
+        # 先在主线程核对私钥和公钥绑定；不匹配时给用户换绑选项，
+        # 而不是让后台线程直接抛错。
+        product = csharp_pack.product_id(name)
+        try:
+            issuer, resolved, status, detail = 密钥.load_issuer(
+                product, private_key, password=password,
+                allow_mismatch=True)
+        except ValueError as error:
+            messagebox.showerror("私钥不可用", str(error), parent=self)
+            return
+        private_key = resolved
+        if resolved != self.key_var.get().strip():
+            self.key_var.set(resolved)
+            self.key_password_var.set(password)
+        if status in ("mismatch", "missing"):
+            if not self._confirm_rebind(product, name, resolved,
+                                         issuer, detail):
+                return
+            self.log("已换绑公钥：%s" % 密钥.bound_public(product))
+
         if self.candidates and not self.features:
             if not messagebox.askyesno(
                     "没有选择功能",
@@ -765,7 +846,8 @@ class CSharpPackTab(ttk.Frame):
                                      list(self.features),
                                      aliases=dict(self.aliases),
                                      app_info=dict(self.app_info),
-                                     password=password),
+                                     password=password,
+                                     contact=self.contact_var.get().strip()),
             self._pack_done, self._pack_failed)
 
     def _pack_done(self, result):
@@ -775,6 +857,8 @@ class CSharpPackTab(ttk.Frame):
         self.log("授权查看：%s" % os.path.join(result["output"], "授权查看.cmd"))
         for code, module in result["modules"].items():
             self.log("  模块 %s -> %s" % (code, module["file"]))
+        for item in result.get("plain_features", []):
+            self.log("  未选中功能作为明文依赖保留：%s" % item)
         messagebox.showinfo(
             "加壳完成",
             "绿色包：%s\n启动器：%s\n授权查看：授权查看.cmd\n\n"
@@ -814,8 +898,13 @@ class SettingsTab(ttk.Frame):
                  "第五个页签会变成对应的「生成测试代码」。",
             foreground="#666", justify="left").pack(anchor="w", pady=(10, 0))
 
-        window_box = ttk.LabelFrame(self, text="窗口", padding=12)
-        window_box.pack(fill="x", pady=(12, 0))
+        grid_box = ttk.Frame(self)
+        grid_box.pack(fill="x", pady=(12, 0))
+        grid_box.columnconfigure(0, weight=1)
+        grid_box.columnconfigure(1, weight=1)
+
+        window_box = ttk.LabelFrame(grid_box, text="窗口", padding=12)
+        window_box.grid(row=0, column=0, sticky="nsew", padx=(0, 6), pady=(0, 6))
         ttk.Checkbutton(
             window_box, text="窗口置顶",
             variable=self.topmost_var,
@@ -823,41 +912,57 @@ class SettingsTab(ttk.Frame):
         ttk.Label(
             window_box,
             text="勾选后主窗口保持最前，下次启动继续生效。",
-            foreground="#666", justify="left").pack(anchor="w", pady=(8, 0))
+            foreground="#666", justify="left", wraplength=270).pack(
+            anchor="w", pady=(8, 0))
 
-        key_box = ttk.LabelFrame(self, text="私钥密码", padding=12)
-        key_box.pack(fill="x", pady=(12, 0))
+        key_box = ttk.LabelFrame(grid_box, text="私钥密码", padding=12)
+        key_box.grid(row=0, column=1, sticky="nsew", padx=(6, 0), pady=(0, 6))
         self.remember_password_var = tk.BooleanVar(
             value=密钥.remember_passwords())
         ttk.Checkbutton(
             key_box, text="本次运行记住密码（不写入磁盘）",
             variable=self.remember_password_var,
             command=self._remember_changed).pack(anchor="w")
-        ttk.Button(key_box, text="修改私钥密码…",
+        ttk.Button(key_box, text="修改私钥密码",
                    command=self._change_key_password).pack(
             anchor="w", pady=(8, 0))
         ttk.Label(
             key_box,
             text="修改密码需要先解密旧私钥；密码丢失后无法恢复，请提前备份。",
-            foreground="#666", justify="left").pack(anchor="w", pady=(8, 0))
+            foreground="#666", justify="left", wraplength=270).pack(
+            anchor="w", pady=(8, 0))
 
-        maintenance = ttk.LabelFrame(self, text="维护", padding=12)
-        maintenance.pack(fill="x", pady=(12, 0))
+        test_box = ttk.LabelFrame(grid_box, text="测试工具", padding=12)
+        test_box.grid(row=1, column=0, sticky="nsew", padx=(0, 6), pady=(6, 0))
+        ttk.Button(test_box, text="打开系统时间测试",
+                   command=self._open_time_tool).pack(anchor="w")
+        ttk.Label(
+            test_box,
+            text="用于测试防回拨；会修改整台电脑的系统时间，需要管理员权限。",
+            foreground="#b06000", justify="left", wraplength=270).pack(
+            anchor="w", pady=(8, 0))
+
+        maintenance = ttk.LabelFrame(grid_box, text="维护", padding=12)
+        maintenance.grid(row=1, column=1, sticky="nsew", padx=(6, 0), pady=(6, 0))
         ttk.Button(maintenance, text="恢复出厂设置",
                    command=self._factory_reset).pack(anchor="w")
         ttk.Label(
             maintenance,
             text="可选择清理构建产物、授权、数据库、密钥、产品登记、图标和测试示例。",
-            foreground="#666", justify="left").pack(anchor="w", pady=(8, 0))
+            foreground="#666", justify="left", wraplength=270).pack(
+            anchor="w", pady=(8, 0))
 
         support = ttk.LabelFrame(self, text="支持作者", padding=12)
         support.pack(fill="x", pady=(12, 0))
         support_text = (
             "如果这个工具帮你节省了时间，欢迎请作者喝杯咖啡。\n"
-            "你的支持会用于持续维护、文档和示例更新。\n"
+            "你的支持会用于持续维护、修复问题，\n"
+            "也会用于补充文档和更新示例。\n"
+            "也欢迎在 GitHub 提 Issue、点 Star，或分享给同事。\n"
             "赞赏完全自愿，不影响软件功能和授权。")
         ttk.Label(support, text=support_text, justify="left",
-                  wraplength=520).pack(side="left", anchor="n")
+                  font=("Microsoft YaHei UI", 10),
+                  wraplength=620).pack(side="left", anchor="n")
         try:
             from PIL import Image, ImageTk
             image = support_qr.load_support_image()
@@ -868,6 +973,13 @@ class SettingsTab(ttk.Frame):
         except Exception as error:
             ttk.Label(support, text="收款码加载失败：%s" % error,
                       foreground="#b00000").pack(side="right", padx=(18, 0))
+
+    def _open_time_tool(self):
+        try:
+            import 系统时间测试工具
+            系统时间测试工具.open_tool(self)
+        except Exception as error:
+            messagebox.showerror("打开失败", str(error), parent=self)
 
     def _factory_reset(self):
         import factory_reset
