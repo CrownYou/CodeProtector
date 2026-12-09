@@ -398,6 +398,9 @@ def build(main_path, features, name, build_dir, issuer, private_path,
                     os.path.join(build_dir, "启动器.py"))
     shutil.copyfile(os.path.join(MODULE_DIR, "授权查看模板.pyw"),
                     os.path.join(build_dir, "授权查看.pyw"))
+    icon_src = os.path.join(MODULE_DIR, "授权工具.ico")
+    if os.path.isfile(icon_src):
+        shutil.copyfile(icon_src, os.path.join(build_dir, "图标.ico"))
 
     library_src = os.path.join(MODULE_DIR, "licensing")
     library_dst = os.path.join(build_dir, "licensing")

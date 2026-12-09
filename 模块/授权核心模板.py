@@ -37,6 +37,7 @@ enable_dpi_awareness()
 
 CONFIG_PATH = os.path.join(HERE, "配置.json")
 MODULE_DIR = os.path.join(HERE, "mod")
+WINDOW_ICON = os.path.join(HERE, "图标.ico")
 
 # 信任锚：公钥在打包时写死进这份源码，不再作为单独的 公钥.pem 文件发布。
 PUBLIC_KEY_PEM = None
@@ -72,6 +73,20 @@ DEVICE = Device(PRODUCT, PUBLIC_KEY_PEM, root=DATA_DIR)
 
 def format_date(timestamp):
     return time.strftime("%Y-%m-%d", time.localtime(timestamp))
+
+
+def apply_window_icon(window):
+    """把打包时附带的图标应用到窗口左上角。"""
+    if not os.path.isfile(WINDOW_ICON):
+        return
+    try:
+        window.iconbitmap(WINDOW_ICON)
+    except tk.TclError:
+        pass
+    try:
+        window.iconbitmap(default=WINDOW_ICON)
+    except tk.TclError:
+        pass
 
 
 def refresh_identity_file():
@@ -187,6 +202,7 @@ def gate_window(status):
 
     result = {"go": False}
     root = tk.Tk()
+    apply_window_icon(root)
     root.title("%s - 激活" % TITLE)
     root.minsize(560, 460)
 
@@ -285,6 +301,7 @@ def license_window():
     identity = DEVICE.request_code()
 
     root = tk.Tk()
+    apply_window_icon(root)
     root.title("%s - 授权状态" % TITLE)
     root.minsize(560, 480)
 

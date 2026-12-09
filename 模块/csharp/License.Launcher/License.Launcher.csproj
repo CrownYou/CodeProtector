@@ -7,6 +7,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <RootNamespace>LicenseLauncher</RootNamespace>
     <AssemblyName>License.Launcher</AssemblyName>
+    <ApplicationIcon>..\Default.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\License.Core\License.Core.csproj" />

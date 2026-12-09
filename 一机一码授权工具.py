@@ -31,6 +31,37 @@ except Exception:                        # pragma: no cover
     TkinterDnD = None
 
 TOOL_DIR = os.path.dirname(os.path.abspath(__file__))
+ICON_PATH = os.path.join(TOOL_DIR, "模块", "授权工具.ico")
+
+
+def apply_window_icon(window):
+    """把白金密钥图标应用到窗口；Toplevel 也会继承默认图标。"""
+    if not os.path.isfile(ICON_PATH):
+        return
+    try:
+        window.iconbitmap(ICON_PATH)
+    except tk.TclError:
+        pass
+    try:
+        window.iconbitmap(default=ICON_PATH)
+    except tk.TclError:
+        pass
+
+
+# 统一拦截所有 Toplevel（包括 simpledialog 内部创建的窗口），
+# 避免某个弹窗漏掉左上角图标。
+_BaseToplevel = tk.Toplevel
+
+
+class _IconToplevel(_BaseToplevel):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        apply_window_icon(self)
+
+
+tk.Toplevel = _IconToplevel
+
+
 
 # 窗口置顶时，原生 messagebox / 文件对话框会跑到主窗口后面。
 # 统一在弹窗前临时取消置顶，关闭后再恢复，避免弹窗被挡住。
@@ -1317,6 +1348,7 @@ class CustomerEditDialog(tk.Toplevel):
 
     def __init__(self, master, record=None):
         super().__init__(master)
+        apply_window_icon(self)
         self.title("编辑客户" if record else "新增客户")
         self.resizable(False, False)
         self.transient(master)
@@ -1366,6 +1398,7 @@ class CustomerBindDialog(tk.Toplevel):
 
     def __init__(self, master, machine_id):
         super().__init__(master)
+        apply_window_icon(self)
         self.title("登记客户")
         self.resizable(False, False)
         self.transient(master)
@@ -1639,6 +1672,7 @@ class CustomerTab(ttk.Frame):
             return
         columns, rows, _count, _error = 记录.customer_licenses(customer_id)
         window = tk.Toplevel(self)
+        apply_window_icon(window)
         window.title("客户授权记录")
         window.geometry("1100x460")
 
@@ -2081,6 +2115,7 @@ ORDER BY column1"""),
         if not text:
             return
         window = tk.Toplevel(self)
+        apply_window_icon(window)
         window.title("单元格内容")
         window.geometry("720x420")
         box = tk.Text(window, wrap="word")
@@ -2131,6 +2166,7 @@ BASE_WINDOW = TkinterDnD.Tk if TkinterDnD is not None else tk.Tk
 class App(BASE_WINDOW):
     def __init__(self):
         super().__init__()
+        apply_window_icon(self)
         global _ACTIVE_APP
         _ACTIVE_APP = self
         self.title("一机一码授权工具（GUI）")
