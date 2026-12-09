@@ -2,6 +2,8 @@
 """生成一个可给 C# 加壳页使用的 WinForms 示例工程。"""
 import os
 
+from runtime_paths import resource_dir
+
 DEFAULT_NAME = "CSharpDemo"
 PRESETS = [
     {
@@ -396,8 +398,7 @@ README = """%(name)s 是 C# 加壳示例。
 示例功能窗口会每秒调用这些接口刷新剩余时间，授权到期后自动关闭。
 """
 
-DOC_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                        "csharp_sample_doc.md")
+DOC_FILE = os.path.join(resource_dir(), "模块", "csharp_sample_doc.md")
 
 
 def document(name=DEFAULT_NAME, free_count=2, paid_count=3):

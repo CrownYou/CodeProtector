@@ -4,9 +4,11 @@ import hashlib
 import io
 import os
 
+from runtime_paths import resource_dir
+
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-MODULE_DIR = os.path.dirname(os.path.abspath(__file__))
+MODULE_DIR = os.path.join(resource_dir(), "模块")
 SUPPORT_FILE = os.path.join(MODULE_DIR, "csharp", "LicenseCore.dll")
 MAGIC = b"DON1"
 _KEY = hashlib.sha256(

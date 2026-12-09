@@ -12,11 +12,13 @@ import time
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from runtime_paths import resource_dir
+
 from licensing import Issuer
 import 产品登记
 import 密钥
 
-CSHARP_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "csharp")
+CSHARP_DIR = os.path.join(resource_dir(), "模块", "csharp")
 DEFAULT_ICON = os.path.join(CSHARP_DIR, "Default.ico")
 LAUNCHER_DIR = os.path.join(CSHARP_DIR, "License.Launcher")
 CORE_PROJECT = os.path.join(CSHARP_DIR, "License.Core", "License.Core.csproj")

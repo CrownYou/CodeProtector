@@ -29,13 +29,15 @@ import os
 import shutil
 import sys
 
-MODULE_DIR = os.path.dirname(os.path.abspath(__file__))
-SANDBOX = os.path.dirname(MODULE_DIR)
+from runtime_paths import app_dir, resource_dir
+
+MODULE_DIR = os.path.join(resource_dir(), "模块")
+SANDBOX = app_dir()
 TOOL_DIR = SANDBOX
 PROGRAMS = os.path.join(SANDBOX, "我的程序")
 PYTHON_SAMPLES = os.path.join(SANDBOX, "Python示例")
 CSHARP_SAMPLES = os.path.join(SANDBOX, "CSharp示例")
-CSHARP_CORE = os.path.join(SANDBOX, "模块", "csharp")
+CSHARP_CORE = os.path.join(resource_dir(), "模块", "csharp")
 KEYS_ROOT = os.path.join(SANDBOX, "密钥")
 BINDING_FILE = os.path.join(SANDBOX, "公钥绑定.json")
 REGISTRY_FILE = os.path.join(SANDBOX, "产品登记.json")

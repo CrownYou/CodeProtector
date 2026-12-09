@@ -5,6 +5,8 @@ import re
 import shutil
 import tempfile
 
+from runtime_paths import app_dir, resource_dir
+
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
@@ -23,10 +25,9 @@ try:
 except Exception:                            # pragma: no cover
     DND_FILES = None
 
-TOOL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TOOL_DIR = app_dir()
 ICON_DIR = os.path.join(TOOL_DIR, "图标")
-DEFAULT_ICON = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                            "csharp", "Default.ico")
+DEFAULT_ICON = os.path.join(resource_dir(), "模块", "csharp", "Default.ico")
 
 
 class _PathRow(ttk.Frame):

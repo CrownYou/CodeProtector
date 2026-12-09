@@ -16,8 +16,10 @@ import shutil
 import sys
 import time
 
-MODULE_DIR = os.path.dirname(os.path.abspath(__file__))   # 模块
-TOOL_DIR = os.path.dirname(MODULE_DIR)                    # 工具
+from runtime_paths import app_dir, resource_dir
+
+MODULE_DIR = os.path.join(resource_dir(), "模块")   # 资源目录
+TOOL_DIR = app_dir()                                # 用户数据目录
 SANDBOX_DIR = TOOL_DIR
 PROJECT_ROOT = TOOL_DIR
 sys.path.insert(0, PROJECT_ROOT)      # 兜底：项目根也有 licensing

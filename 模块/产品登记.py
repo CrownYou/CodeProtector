@@ -20,8 +20,10 @@ import json
 import os
 import time
 
-MODULE_DIR = os.path.dirname(os.path.abspath(__file__))   # 模块
-TOOL_DIR = os.path.dirname(MODULE_DIR)                    # 工具
+from runtime_paths import app_dir
+
+MODULE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)))  # 模块
+TOOL_DIR = app_dir()                                                   # 用户数据目录
 REGISTRY = os.path.join(TOOL_DIR, "产品登记.json")
 
 

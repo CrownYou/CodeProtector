@@ -30,8 +30,27 @@ except Exception:                        # pragma: no cover
     DND_FILES = None
     TkinterDnD = None
 
-TOOL_DIR = os.path.dirname(os.path.abspath(__file__))
-ICON_PATH = os.path.join(TOOL_DIR, "模块", "授权工具.ico")
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if getattr(sys, "frozen", False):
+    TOOL_DIR = os.path.dirname(os.path.abspath(sys.executable))
+    RESOURCE_ROOT = os.path.abspath(getattr(sys, "_MEIPASS", TOOL_DIR))
+else:
+    TOOL_DIR = _HERE
+    RESOURCE_ROOT = _HERE
+ICON_PATH = os.path.join(RESOURCE_ROOT, "模块", "授权工具.ico")
+ICON_PNG = os.path.join(RESOURCE_ROOT, "模块", "授权工具.png")
+
+
+def set_app_user_model_id():
+    """让 Windows 任务栏把本程序当成独立应用，而不是 python/Tk。"""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            "CodeProtector.OneCodeLicense.Tool")
+    except Exception:
+        pass
 
 
 def apply_window_icon(window):
@@ -46,6 +65,15 @@ def apply_window_icon(window):
         window.iconbitmap(default=ICON_PATH)
     except tk.TclError:
         pass
+    # 任务栏/Alt-Tab 对 iconphoto 更友好；保留引用，避免被 Tk 回收。
+    if os.path.isfile(ICON_PNG):
+        try:
+            photo = tk.PhotoImage(file=ICON_PNG)
+            window.iconphoto(False, photo)
+            window.iconphoto(True, photo)
+            window._icon_photo = photo
+        except tk.TclError:
+            pass
 
 
 # 统一拦截所有 Toplevel（包括 simpledialog 内部创建的窗口），
@@ -57,6 +85,7 @@ class _IconToplevel(_BaseToplevel):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         apply_window_icon(self)
+        self.after(80, lambda: apply_window_icon(self))
 
 
 tk.Toplevel = _IconToplevel
@@ -118,7 +147,7 @@ def _install_dialog_guards():
 
 
 _install_dialog_guards()
-MODULE_DIR = os.path.join(TOOL_DIR, "模块")
+MODULE_DIR = os.path.join(RESOURCE_ROOT, "模块")
 SANDBOX_DIR = TOOL_DIR
 PROJECT_ROOT = TOOL_DIR
 sys.path.insert(0, PROJECT_ROOT)      # 项目根目录
@@ -2216,6 +2245,7 @@ class App(BASE_WINDOW):
         self._fit_to_screen()
         self._last_normal_geometry = self.geometry()
         self._load_window_settings()
+        self.after(120, lambda: apply_window_icon(self))
         self.bind("<Configure>", self._track_window_geometry)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
@@ -2370,4 +2400,5 @@ class App(BASE_WINDOW):
 
 
 if __name__ == "__main__":
+    set_app_user_model_id()
     App().mainloop()

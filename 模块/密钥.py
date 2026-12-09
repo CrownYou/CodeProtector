@@ -22,10 +22,12 @@ import time
 
 from cryptography.hazmat.primitives import serialization
 
+from runtime_paths import app_dir
+
 from licensing import Issuer, token as tokenlib
 
 MODULE_DIR = os.path.dirname(os.path.abspath(__file__))   # 模块
-TOOL_DIR = os.path.dirname(MODULE_DIR)                    # 工具（放密钥和记录）
+TOOL_DIR = app_dir()                                      # 工具（放密钥和记录）
 KEYS_ROOT = os.path.join(TOOL_DIR, "密钥")
 PUBLIC_BINDING_FILE = os.path.join(TOOL_DIR, "公钥绑定.json")
 

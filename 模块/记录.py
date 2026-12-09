@@ -13,8 +13,10 @@ import random
 import sqlite3
 import time
 
+from runtime_paths import app_dir
+
 MODULE_DIR = os.path.dirname(os.path.abspath(__file__))   # 模块
-TOOL_DIR = os.path.dirname(MODULE_DIR)                    # 工具
+TOOL_DIR = app_dir()                                      # 工具
 DB_PATH = os.path.join(TOOL_DIR, "发证记录.db")
 
 SCHEMA = """

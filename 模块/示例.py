@@ -12,6 +12,8 @@
 import os
 import time
 
+from runtime_paths import resource_dir
+
 CONTEXT_SOURCE = '''# -*- coding: utf-8 -*-
 """Application-owned context: the shell injects a runner here once."""
 import time
@@ -117,6 +119,7 @@ MAIN_SOURCE = '''# -*- coding: utf-8 -*-
 """{title}：业务程序（示例，由一机一码授权工具生成）。"""
 import os
 import sys
+
 import tkinter as tk
 from tkinter import messagebox
 
@@ -435,5 +438,4 @@ def generate(parent_dir, index, free_count, paid_count, overwrite=False,
             handle.write(doc)
     return target
 
-DOC_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                        "python_sample_doc.md")
+DOC_FILE = os.path.join(resource_dir(), "模块", "python_sample_doc.md")
