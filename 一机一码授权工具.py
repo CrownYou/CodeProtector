@@ -715,17 +715,29 @@ class PackTab(ttk.Frame):
 class IssueTab(ttk.Frame):
     """② 发证页。"""
 
-    def __init__(self, master):
+    SOURCE_IDENTITY = "客户当前身份码读取"
+    SOURCE_ISSUED = "最近签发"
+    SOURCE_DATABASE = "数据库计算"
+    SOURCE_VALUES = (SOURCE_IDENTITY, SOURCE_ISSUED, SOURCE_DATABASE)
+
+    def __init__(self, master, on_query_machine=None):
         super().__init__(master, padding=12)
+        self.on_query_machine = on_query_machine
         self.product_var = tk.StringVar()
         self.type_var = tk.StringVar(value="paid")
         self.trial_days_var = tk.StringVar(value="14")
+        self.source_var = tk.StringVar(value=self.SOURCE_IDENTITY)
         self.key_var = tk.StringVar()
         self.key_password_var = tk.StringVar()
         self.feature_vars = {}
         self.feature_rows = {}
         self.feature_status = {}
         self.locked_features = set()
+        self.identity_have = {}
+        self.issued_have = {}
+        self.db_recent_have = {}
+        self.db_all_have = {}
+        self._issued_from_session = False
         self.advanced_var = tk.BooleanVar(value=False)
         self.select_all_var = tk.BooleanVar(value=False)
         self.selected_count_var = tk.StringVar(value="已选择数量：（0/0）")
@@ -734,6 +746,7 @@ class IssueTab(ttk.Frame):
         self._recognize_job = None
         self._last_product = None
         self._build_ui()
+        self._refresh_source_view()
 
     def _build_ui(self):
         # 身份码放最前面：粘进来就能自动认出是哪个产品
@@ -761,6 +774,10 @@ class IssueTab(ttk.Frame):
         self.machine_copy_btn = ttk.Button(machine_row, text="复制", width=6,
                                            command=self.copy_machine)
         self.machine_copy_btn.pack(side="left")
+        self.machine_query_btn = ttk.Button(
+            machine_row, text="查询该机器发证记录",
+            command=self.query_machine_records)
+        self.machine_query_btn.pack(side="left", padx=(8, 0))
 
         customer_row = ttk.Frame(idbox)
         customer_row.pack(fill="x", pady=(2, 0))
@@ -798,6 +815,18 @@ class IssueTab(ttk.Frame):
             self, text="授权功能（勾选后各自填天数，0 = 永久）",
             padding=8)
         featurebox.pack(fill="x", pady=(10, 0))
+        source_row = ttk.Frame(featurebox)
+        source_row.pack(fill="x", pady=(0, 2))
+        ttk.Label(source_row, text="剩余时间来源：").pack(side="left")
+        self.source_combo = ttk.Combobox(
+            source_row, textvariable=self.source_var, state="readonly",
+            width=22, values=self.SOURCE_VALUES)
+        self.source_combo.pack(side="left", padx=(4, 0))
+        self.source_combo.bind("<<ComboboxSelected>>", self._on_source_changed)
+        self.source_hint = ttk.Label(
+            featurebox, text="", foreground="#666", wraplength=900,
+            justify="left")
+        self.source_hint.pack(fill="x", pady=(0, 4))
         self.feature_top_hint = ttk.Label(
             featurebox, text="已到顶部", foreground="#b06000")
         self.feature_top_hint.pack(fill="x")
@@ -935,9 +964,13 @@ class IssueTab(ttk.Frame):
                 data.get("id", ""), product).items():
             if expiry > now and (code not in have or have[code] <= now):
                 have[code] = expiry
-        self._apply_have(have)
-        self._update_feature_status(have)
+        self.identity_have = dict(have)
+        self.issued_have = {}
+        self._issued_from_session = False
         self.machine_var.set(data.get("id", ""))
+        self.source_var.set(self.SOURCE_IDENTITY)
+        self._apply_have(have)
+        self._refresh_source_view()
         self.refresh_customer()
         self.identity_hint.configure(
             text="识别到产品名称：%s" % display, foreground="#111111")
@@ -959,6 +992,10 @@ class IssueTab(ttk.Frame):
     def on_product_change(self, _event=None):
         current = self.current_id()
         self.machine_var.set("")
+        self.identity_have = {}
+        self.issued_have = {}
+        self._issued_from_session = False
+        self.source_var.set(self.SOURCE_IDENTITY)
         self.refresh_customer()
         if self._last_product and current and current != self._last_product:
             self.key_var.set("")          # 换产品了，私钥不能沿用上一个产品的
@@ -1000,6 +1037,7 @@ class IssueTab(ttk.Frame):
         self._apply_have({})
         self._resize_feature_area()
         self.update_type()
+        self._refresh_source_view()
 
     def _wheel_scroll(self, event):
         self.feature_canvas.yview_scroll(int(-event.delta / 120), "units")
@@ -1048,13 +1086,13 @@ class IssueTab(ttk.Frame):
         self.update_type()
         self._sync_select_all()
 
-    def _update_feature_status(self, have):
+    def _update_feature_status(self, have, empty_text="未授权"):
         """在每行功能后面标注：这个客户这一项还剩多少天。"""
         now = time.time()
         for name, label in self.feature_status.items():
             expiry = have.get(name)
             if expiry is None:
-                label.configure(text="未授权", foreground="#888")
+                label.configure(text=empty_text, foreground="#888")
             elif expiry <= now:
                 label.configure(
                     text="已过期（%s）" % time.strftime("%Y-%m-%d",
@@ -1070,6 +1108,79 @@ class IssueTab(ttk.Frame):
     def _clear_feature_status(self):
         for label in self.feature_status.values():
             label.configure(text="")
+
+    @staticmethod
+    def _sql_quote(value):
+        return str(value).replace("'", "''")
+
+    def _load_machine_haves(self, aggregate=False):
+        """按机器从发证数据库取剩余时间，只用于界面展示。"""
+        machine = self.machine_var.get().strip()
+        product = self.current_id()
+        if not machine or not product:
+            return {}, "尚未识别客户机器"
+        safe = self._sql_quote(machine)
+        safe_product = self._sql_quote(product)
+        if aggregate:
+            sql = """SELECT f.feature, MAX(f.expires_at) AS expires_at
+FROM license_features f
+JOIN licenses l ON l.id = f.license_id
+WHERE l.machine_id = '%s' AND l.product = '%s'
+GROUP BY f.feature""" % (safe, safe_product)
+        else:
+            sql = """SELECT f.feature, f.expires_at
+FROM license_features f
+JOIN licenses l ON l.id = f.license_id
+WHERE l.machine_id = '%s' AND l.product = '%s'
+  AND l.id = (SELECT id FROM licenses
+              WHERE machine_id = '%s' AND product = '%s'
+              ORDER BY id DESC LIMIT 1)""" % (safe, safe_product, safe, safe_product)
+        columns, rows, _count, error = 记录.run_sql(sql)
+        if error:
+            return {}, "数据库查询失败：%s" % error
+        return {str(row[0]): int(row[1]) for row in rows if row[1] is not None}, ""
+
+    def _source_have(self):
+        mode = self.source_var.get()
+        if mode == self.SOURCE_ISSUED:
+            if self.issued_have:
+                return (dict(self.issued_have),
+                        "来源：最近签发（本次签发预览，客户尚未激活；只影响右侧状态）")
+            have, error = self._load_machine_haves(False)
+            if error:
+                return {}, error
+            return (have,
+                    "来源：最近签发（数据库最新记录，客户可能尚未激活；只影响右侧状态）")
+        if mode == self.SOURCE_DATABASE:
+            have, error = self._load_machine_haves(True)
+            if error:
+                return {}, error
+            return (have,
+                    "来源：数据库计算（所有签发记录按功能取最晚到期，只作历史参考；只影响右侧状态）")
+        return (dict(self.identity_have),
+                "来源：客户当前身份码读取（客户回传快照，可能不是最新；只影响右侧状态）")
+
+    def _refresh_source_view(self):
+        have, hint = self._source_have()
+        empty_text = {
+            self.SOURCE_IDENTITY: "未授权",
+            self.SOURCE_ISSUED: "此项无记录",
+            self.SOURCE_DATABASE: "此项无记录",
+        }.get(self.source_var.get(), "未授权")
+        self._update_feature_status(have, empty_text=empty_text)
+        self.source_hint.configure(text=hint)
+
+    def _on_source_changed(self, _event=None):
+        self._refresh_source_view()
+
+    def query_machine_records(self):
+        machine = self.machine_var.get().strip()
+        if not machine:
+            messagebox.showwarning("缺机器标识",
+                                   "先粘贴客户身份码，识别到机器后再查询。")
+            return
+        if self.on_query_machine is not None:
+            self.on_query_machine(machine)
 
     def toggle_all(self):
         select = self.select_all_var.get()
@@ -1266,7 +1377,10 @@ class IssueTab(ttk.Frame):
             else:
                 have[code] = min(expiry, int(issued_at + days * 86400))
         self._apply_have(have)
-        self._update_feature_status(have)
+        self.issued_have = dict(have)
+        self._issued_from_session = True
+        self.source_var.set(self.SOURCE_ISSUED)
+        self._refresh_source_view()
         display = self.id_to_display.get(self.current_id(), "—")
         self.identity_hint.configure(
             text="识别到产品名称：%s\n已签发新授权 %s，下面按新授权显示"
@@ -1944,6 +2058,33 @@ ORDER BY column1"""),
         self.sql_text.insert("1.0", sql)
         self.execute()
 
+    def query_machine(self, machine_id):
+        """发证页跳转过来：按机器查一次签发历史，不额外做返回按钮。"""
+        safe = str(machine_id).replace("'", "''")
+        sql = """SELECT l.id AS 记录ID,
+       l.serial AS 授权编号,
+       l.product_name AS 产品,
+       COALESCE(c.name, '未登记') AS 客户,
+       CASE l.kind WHEN 'trial' THEN '试用' ELSE '正式' END AS 类型,
+       datetime(l.issued_at, 'unixepoch', 'localtime') AS 签发时间,
+       datetime(l.expires_at, 'unixepoch', 'localtime') AS 整份到期,
+       f.feature AS 功能,
+       CASE WHEN f.days IS NULL THEN '永久' ELSE f.days END AS 功能天数,
+       datetime(f.expires_at, 'unixepoch', 'localtime') AS 功能到期
+FROM licenses l
+JOIN license_features f ON f.license_id = l.id
+LEFT JOIN customer_machines m ON m.machine_id = l.machine_id
+LEFT JOIN customers c ON c.id = m.customer_id
+WHERE l.machine_id = '%s'
+ORDER BY l.id DESC, f.feature""" % safe
+        self.preset_combo.set("")
+        self.sql_text.delete("1.0", "end")
+        self.sql_text.insert("1.0", sql)
+        self.execute()
+        if self.status.cget("text").startswith("返回"):
+            self.status.configure(
+                text="机器 %s ｜ 发证记录（签发时间 ≠ 激活时间）" % machine_id)
+
     def execute(self, _event=None):
         sql = self.sql_text.get("1.0", "end").strip()
         if not sql:
@@ -2207,7 +2348,7 @@ class App(BASE_WINDOW):
         self.pack_tab = PackTab(self.pack_host)
         self.csharp_tab = CSharpPackTab(self.pack_host)
         self.pack_tab.pack(fill="both", expand=True)
-        self.issue_tab = IssueTab(self.notebook)
+        self.issue_tab = IssueTab(self.notebook, self.query_machine_records)
         记录.init()
         test_rows = 记录.run_sql(
             "SELECT count(*) FROM customers"
@@ -2349,6 +2490,11 @@ class App(BASE_WINDOW):
             self.notebook.tab(self.pack_host, text="① Python 加壳")
             self.notebook.tab(self.sample_host, text="⑤ 生成 Python 测试代码")
         self.update_idletasks()
+
+    def query_machine_records(self, machine_id):
+        """从发证页跳到数据库页，按机器执行一次普通查询。"""
+        self.notebook.select(self.db_tab)
+        self.db_tab.query_machine(machine_id)
 
     def _on_tab_changed(self, _event=None):
         """切到发证页时自动刷新产品列表（加壳后新登记的产品立刻可选）。"""
