@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import time
+import importlib
 import tkinter as tk
 from tkinter import messagebox
 
@@ -292,27 +293,92 @@ def gate_window(status):
 # --------------------------------------------------------------------------- #
 # 授权状态窗口：已激活后随时查看 / 继续激活
 # --------------------------------------------------------------------------- #
-def license_window():
-    """查看授权状态、复制身份码、粘贴新授权码。
+def _qt_binding(parent):
+    """返回当前宿主使用的 Qt 绑定；不是 Qt 程序时返回 None。"""
+    names = ("PySide6", "PyQt6", "PySide2", "PyQt5")
+    if parent is not None:
+        # 父窗口来自哪个绑定，只探测那个绑定，避免同时加载 PyQt/PySide。
+        module_name = type(parent).__module__.split(".", 1)[0]
+        if module_name in names:
+            names = (module_name,)
+    for name in names:
+        # 父窗口来自哪个绑定，那个绑定一定已经加载；Tk 宿主不要额外导入 Qt
+        if parent is not None and name not in sys.modules:
+            continue
+        try:
+            widgets = importlib.import_module(name + ".QtWidgets")
+            qtcore = importlib.import_module(name + ".QtCore")
+            qtgui = importlib.import_module(name + ".QtGui")
+        except Exception:
+            continue
+        if parent is not None:
+            if isinstance(parent, widgets.QWidget):
+                return name, widgets, qtcore, qtgui
+        elif widgets.QApplication.instance() is not None:
+            return name, widgets, qtcore, qtgui
+    return None
 
-    激活成功后提示"重启主程序"，窗口本身不负责启动业务。
+
+def show_license_dialog(parent=None):
+    """在业务程序里打开授权状态/续期窗口。
+
+    parent 传 Tk 窗口时用 Toplevel；传 PyQt/PySide 的 QWidget 时用 Qt 对话框。
+    不传 parent 时：Qt 程序若已有 QApplication 就用 Qt，否则用独立 Tk 窗口。
+    返回 True 表示本次发生了激活/续期。
     """
+    binding = _qt_binding(parent)
+    if binding is not None:
+        return _show_license_qt(parent, binding)
+    return _show_license_tk(parent)
+
+
+def license_window():
+    """独立查看器入口：保持 授权查看.pyw 的原有调用方式。"""
+    return show_license_dialog(None)
+
+
+def _show_license_tk(parent=None):
     refresh_identity_file()
     identity = DEVICE.request_code()
+    result = {"changed": False}
 
-    root = tk.Tk()
-    apply_window_icon(root)
-    root.title("%s - 授权状态" % TITLE)
-    root.minsize(560, 480)
+    if parent is None:
+        parent = getattr(tk, "_default_root", None)
+    owner = None
+    if parent is not None and hasattr(parent, "winfo_toplevel"):
+        try:
+            owner = parent.winfo_toplevel()
+        except tk.TclError:
+            owner = None
+    if parent is None or not hasattr(parent, "winfo_toplevel"):
+        window = tk.Tk()
+        owns_root = True
+    else:
+        try:
+            window = tk.Toplevel(parent)
+            owns_root = False
+        except tk.TclError:
+            window = tk.Tk()
+            owns_root = True
+            owner = None
 
-    tk.Label(root, text=TITLE, font=("Microsoft YaHei", 15, "bold")).pack(pady=(16, 2))
+    apply_window_icon(window)
+    window.title("%s - 授权状态" % TITLE)
+    window.minsize(560, 480)
+    if owner is not None:
+        try:
+            window.transient(owner)
+        except tk.TclError:
+            pass
+
+    tk.Label(window, text=TITLE, font=("Microsoft YaHei", 15, "bold")).pack(pady=(16, 2))
     if CONTACT:
-        tk.Label(root, text="您联系厂家的方式：%s" % CONTACT,
+        tk.Label(window, text="您联系厂家的方式：%s" % CONTACT,
                  fg="#005aa0").pack()
-    info = tk.Label(root, text="", fg="#333", anchor="w", justify="left")
+    info = tk.Label(window, text="", fg="#333", anchor="w", justify="left")
     info.pack(fill="x", padx=18)
 
-    featurebox = tk.LabelFrame(root, text="功能", padx=8, pady=6)
+    featurebox = tk.LabelFrame(window, text="功能", padx=8, pady=6)
     featurebox.pack(fill="both", expand=True, padx=18, pady=(8, 6))
 
     def refresh():
@@ -338,7 +404,7 @@ def license_window():
 
     refresh()
 
-    box = tk.Frame(root)
+    box = tk.Frame(window)
     box.pack(fill="both", expand=True, padx=18, pady=(0, 6))
     tk.Label(box, text="身份码（要加买功能，把这一串发给厂商）：", anchor="w").pack(fill="x")
     identity_text = tk.Text(box, height=4, wrap="char", font=("Consolas", 9))
@@ -347,9 +413,12 @@ def license_window():
     identity_text.pack(fill="x", pady=(4, 4))
 
     def copy_identity():
-        root.clipboard_clear()
-        root.clipboard_append(identity)
-        messagebox.showinfo("已复制", "身份码已经复制到剪贴板。", parent=root)
+        try:
+            window.clipboard_clear()
+            window.clipboard_append(identity)
+        except tk.TclError:
+            pass
+        messagebox.showinfo("已复制", "身份码已经复制到剪贴板。", parent=window)
 
     tk.Button(box, text="复制身份码", command=copy_identity).pack(anchor="e")
 
@@ -362,7 +431,7 @@ def license_window():
 
     def paste_token():
         try:
-            text = root.clipboard_get()
+            text = window.clipboard_get()
         except tk.TclError:
             hint.configure(text="剪贴板里没有文本。")
             return
@@ -372,7 +441,7 @@ def license_window():
 
     tk.Button(box, text="粘贴", command=paste_token).pack(anchor="e")
 
-    buttons = tk.Frame(root)
+    buttons = tk.Frame(window)
     buttons.pack(fill="x", padx=18, pady=(0, 14))
 
     def try_activate():
@@ -385,20 +454,182 @@ def license_window():
         except tokenlib.LicenseError as error:
             hint.configure(text="激活失败：%s" % error)
             return
+        result["changed"] = True
         hint.configure(text="")
         code_text.delete("1.0", "end")
         messagebox.showinfo(
             "激活成功",
-            describe_entitlement(entitlement) + "\n\n请重启主程序后生效。",
-            parent=root)
+            describe_entitlement(entitlement) + "\n\n业务功能已经刷新，无需重启。",
+            parent=window)
         refresh()
 
-    tk.Button(buttons, text="激活", width=12, command=try_activate).pack(side="left")
-    tk.Button(buttons, text="关闭", width=10, command=root.destroy).pack(side="right")
+    def close_dialog():
+        try:
+            window.destroy()
+        except tk.TclError:
+            pass
 
-    root.protocol("WM_DELETE_WINDOW", root.destroy)
-    root.update_idletasks()
-    width = min(max(root.winfo_reqwidth(), 620), root.winfo_screenwidth() - 80)
-    height = min(max(root.winfo_reqheight(), 600), root.winfo_screenheight() - 80)
-    root.geometry("%dx%d+40+40" % (width, height))
-    root.mainloop()
+    tk.Button(buttons, text="激活", width=12, command=try_activate).pack(side="left")
+    tk.Button(buttons, text="关闭", width=10, command=close_dialog).pack(side="right")
+
+    window.protocol("WM_DELETE_WINDOW", close_dialog)
+    window.update_idletasks()
+    if owns_root:
+        width = min(max(window.winfo_reqwidth(), 620), window.winfo_screenwidth() - 80)
+        height = min(max(window.winfo_reqheight(), 600), window.winfo_screenheight() - 80)
+        window.geometry("%dx%d+40+40" % (width, height))
+        window.mainloop()
+    else:
+        try:
+            window.grab_set()
+        except tk.TclError:
+            pass
+        window.focus_set()
+        window.wait_window()
+    return result["changed"]
+
+
+def _show_license_qt(parent, binding):
+    _name, widgets, qtcore, qtgui = binding
+    refresh_identity_file()
+    identity = DEVICE.request_code()
+
+    class LicenseDialog(widgets.QDialog):
+        def __init__(self):
+            super().__init__(parent)
+            self.changed = False
+            self.setWindowTitle("%s - 授权状态" % TITLE)
+            self.setMinimumSize(700, 620)
+            self.setModal(True)
+            if os.path.isfile(WINDOW_ICON):
+                self.setWindowIcon(qtgui.QIcon(WINDOW_ICON))
+
+            outer = widgets.QVBoxLayout(self)
+            title = widgets.QLabel(TITLE)
+            title.setStyleSheet("font-size: 18px; font-weight: bold;")
+            outer.addWidget(title)
+            if CONTACT:
+                contact = widgets.QLabel("您联系厂家的方式：%s" % CONTACT)
+                contact.setStyleSheet("color: #005aa0;")
+                outer.addWidget(contact)
+
+            self.info = widgets.QLabel("")
+            self.info.setWordWrap(True)
+            outer.addWidget(self.info)
+
+            group = widgets.QGroupBox("功能")
+            group_layout = widgets.QVBoxLayout(group)
+            self.feature_layout = group_layout
+            outer.addWidget(group, 1)
+
+            outer.addWidget(widgets.QLabel("身份码（要加买功能，把这一串发给厂商）："))
+            self.identity = widgets.QPlainTextEdit()
+            self.identity.setReadOnly(True)
+            self.identity.setPlainText(identity)
+            self.identity.setMaximumHeight(86)
+            self.identity.setFont(qtgui.QFont("Consolas", 9))
+            outer.addWidget(self.identity)
+
+            copy = widgets.QPushButton("复制身份码")
+            copy.clicked.connect(self.copy_identity)
+            row = widgets.QHBoxLayout()
+            row.addStretch(1)
+            row.addWidget(copy)
+            outer.addLayout(row)
+
+            outer.addWidget(widgets.QLabel("粘贴新的授权码："))
+            self.token = widgets.QPlainTextEdit()
+            self.token.setMaximumHeight(100)
+            self.token.setFont(qtgui.QFont("Consolas", 9))
+            outer.addWidget(self.token)
+
+            paste = widgets.QPushButton("粘贴")
+            paste.clicked.connect(self.paste_token)
+            row2 = widgets.QHBoxLayout()
+            row2.addStretch(1)
+            row2.addWidget(paste)
+            outer.addLayout(row2)
+
+            self.hint = widgets.QLabel("")
+            self.hint.setStyleSheet("color: #b00000;")
+            self.hint.setWordWrap(True)
+            outer.addWidget(self.hint)
+
+            buttons = widgets.QHBoxLayout()
+            activate = widgets.QPushButton("激活")
+            activate.clicked.connect(self.activate)
+            close = widgets.QPushButton("关闭")
+            close.clicked.connect(self.close)
+            buttons.addWidget(activate)
+            buttons.addStretch(1)
+            buttons.addWidget(close)
+            outer.addLayout(buttons)
+
+            self.refresh()
+
+        def refresh(self):
+            status = DEVICE.status()
+            self.info.setText(status_line(status))
+            while self.feature_layout.count():
+                item = self.feature_layout.takeAt(0)
+                widget = item.widget()
+                if widget is not None:
+                    widget.deleteLater()
+            rows = feature_rows(status)
+            for item in rows:
+                row_widget = widgets.QWidget()
+                row = widgets.QHBoxLayout(row_widget)
+                row.setContentsMargins(0, 0, 0, 0)
+                name = widgets.QLabel(item["code"])
+                name.setMinimumWidth(140)
+                value = widgets.QLabel(item["text"])
+                value.setStyleSheet("color: %s;" % STATE_COLORS[item["state"]])
+                row.addWidget(name)
+                row.addWidget(value)
+                row.addStretch(1)
+                self.feature_layout.addWidget(row_widget)
+            if any(item["state"] == "missing" for item in rows):
+                note = widgets.QLabel("如需开通这些功能，把上面的身份码发给厂家。")
+                note.setStyleSheet("color: #666;")
+                note.setWordWrap(True)
+                self.feature_layout.addWidget(note)
+            if any(item["state"] == "retired" for item in rows):
+                note = widgets.QLabel("已下线：新版本里已经没有这个功能，授权到期后自然失效。")
+                note.setStyleSheet("color: #8a5a00;")
+                note.setWordWrap(True)
+                self.feature_layout.addWidget(note)
+
+        def copy_identity(self):
+            widgets.QApplication.clipboard().setText(identity)
+            self.hint.setText("身份码已复制。")
+
+        def paste_token(self):
+            text = widgets.QApplication.clipboard().text().strip()
+            if not text:
+                self.hint.setText("剪贴板里没有文本。")
+                return
+            self.token.setPlainText(text)
+            self.hint.setText("已粘贴授权码。")
+
+        def activate(self):
+            code = self.token.toPlainText().strip()
+            if not code:
+                self.hint.setText("先把授权码粘贴进来。")
+                return
+            try:
+                entitlement = DEVICE.activate(code)
+            except tokenlib.LicenseError as error:
+                self.hint.setText("激活失败：%s" % error)
+                return
+            self.changed = True
+            self.hint.setText("")
+            self.token.clear()
+            self.refresh()
+            widgets.QMessageBox.information(
+                self, "激活成功",
+                describe_entitlement(entitlement) + "\n\n业务功能已经刷新，无需重启。")
+
+    dialog = LicenseDialog()
+    exec_method = getattr(dialog, "exec", None) or getattr(dialog, "exec_")
+    exec_method()
+    return bool(dialog.changed)

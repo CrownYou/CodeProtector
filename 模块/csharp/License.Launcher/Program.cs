@@ -13,6 +13,8 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // 与业务程序保持同一 DPI 模式（不感知），由系统统一缩放，避免布局错位
+        Application.SetHighDpiMode(HighDpiMode.DpiUnaware);
         if (args.Any(arg => string.Equals(arg, "--view",
                 StringComparison.OrdinalIgnoreCase)))
         {
@@ -108,7 +110,6 @@ internal static class Program
         client.Initialize();
         return (config, client, title, config.contact ?? "");
     }
-
     private static int RunViewer()
     {
         var (config, client, title, contact) = Prepare();
@@ -172,7 +173,7 @@ internal static class Program
     {
         var baseDir = AppContext.BaseDirectory;
         var (config, client, title, contact) = Prepare();
-        ShellApi.Attach(client);
+        ShellApi.Attach(client, title, config.modules.Keys, contact);
         var justActivated = false;
         if (!client.Status.Valid)
         {

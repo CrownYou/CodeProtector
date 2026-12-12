@@ -140,7 +140,11 @@ def shell_status():
     return DEVICE.status()
 
 
-context.configure(feature_runner, shell_status)          # ← 组合根注入：只注入这一次
+try:
+    context.configure(feature_runner, shell_status, core.show_license_dialog)
+except TypeError:
+    # 兼容旧版生成的 context.py（只接受两个参数）
+    context.configure(feature_runner, shell_status)  # ← 组合根注入：只注入这一次
 
 
 # --------------------------------------------------------------------------- #

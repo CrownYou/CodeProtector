@@ -7,7 +7,7 @@
 - 机器指纹与 Python 完全一致（全局 `machine_id`，不带产品盐）；
 - `license.dat` 用 DPAPI（机器范围）保存 token、设备私钥、最后运行时间；
 - 授权目录优先 `<程序目录>\授权`，不可写回退 `%ProgramData%\YimaLicense\<产品>`；
-- `License.WinForms`：WinForms 激活窗口；
+- `License.WinForms`：WinForms 激活窗口、授权状态窗口；
 - `License.Launcher`：通用 WinForms 启动器，加载主程序、按授权解密 `Feature.*.dll.bin`；
 - `CSharp示例/`：被加壳的 DemoApp（完全独立，不引用工具核心）。
 
@@ -54,7 +54,8 @@ dotnet build CSharp示例/DemoApp/DemoApp.csproj
    - `dll/Feature.*.dll.bin`（加密）
 8. 运行 `启动器.exe` 复制身份码，回「② 发证」选这个 C# 产品签发；
 9. 把授权码粘回启动器激活。
-10. 以后双击 `授权查看.cmd` 可查看功能和剩余天数、粘贴新授权码续期。
+10. 以后可以直接在主程序里调用 `LicenseShellApi.ShowLicenseStatus(Handle)` 打开授权状态/续期窗口；
+    也可以保留 `授权查看.cmd` 作为独立入口。
 
 功能 DLL 约定：
 
@@ -65,6 +66,22 @@ dotnet build CSharp示例/DemoApp/DemoApp.csproj
 
 产物里没有原始的 `Feature.*.dll`；功能模块放在 `dll/`，只有 `.bin`；主程序 DLL 也是 LCA1 加密，
 直接 `dotnet 主程序.dll` 会报 BadImageFormat。
+
+## 业务程序内打开授权窗口
+
+启动器启动主程序前会 `ShellApi.Attach(client, title, features, contact)`。
+主程序里的 `ShellApi.cs` 通过反射桥调用：
+
+```csharp
+if (LicenseShellApi.IsViewerAvailable())
+{
+    var changed = LicenseShellApi.ShowLicenseStatus(Handle);
+    if (changed) RefreshLicenseUi();
+}
+```
+
+`ShowLicenseStatus` 在业务主窗口内用 `ShowDialog(owner)` 打开
+`LicenseStatusForm`，不会启动第二个查看器进程。
 
 ## 协议要点
 

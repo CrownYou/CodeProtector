@@ -20,6 +20,7 @@ import time
 
 _runner = None
 _status_provider = None
+_license_dialog_provider = None
 
 
 class FeatureUnavailable(Exception):
@@ -31,18 +32,20 @@ class FeatureUnavailable(Exception):
         self.reason = reason
 
 
-def configure(runner, status_provider=None):
+def configure(runner, status_provider=None, license_dialog_provider=None):
     """由启动器在跑主程序之前调用一次。"""
-    global _runner, _status_provider
+    global _runner, _status_provider, _license_dialog_provider
     _runner = runner
     _status_provider = status_provider
+    _license_dialog_provider = license_dialog_provider
 
 
 def reset():
     """测试用：清掉注入的运行器和状态接口。"""
-    global _runner, _status_provider
+    global _runner, _status_provider, _license_dialog_provider
     _runner = None
     _status_provider = None
+    _license_dialog_provider = None
 
 
 def run_feature(code, *args, **kwargs):
@@ -113,6 +116,13 @@ def rollback_strikes():
 def is_revoked():
     """是否已经因第三次异常回拨被封禁。"""
     return bool(license_status().get("revoked"))
+
+
+def show_license_dialog(parent=None):
+    """在业务程序里打开授权状态/续期窗口，不另开授权查看器。"""
+    if _license_dialog_provider is None:
+        raise RuntimeError("程序没有通过启动器运行：授权窗口接口不可用。")
+    return _license_dialog_provider(parent)
 '''
 
 MAIN_SOURCE = '''# -*- coding: utf-8 -*-
@@ -130,12 +140,19 @@ for _path in (_SRC, _LIB):
     if os.path.isdir(_path) and _path not in sys.path:
         sys.path.insert(0, _path)
 
-from context import FeatureUnavailable, run_feature
+from context import FeatureUnavailable, run_feature, show_license_dialog
 
 
 {free_functions}
 
 {paid_functions}
+
+def open_license(parent):
+    try:
+        show_license_dialog(parent)
+    except Exception as error:
+        messagebox.showwarning("授权状态", str(error))
+
 
 def main():
     root = tk.Tk()
@@ -145,6 +162,8 @@ def main():
 
     tk.Label(root, text="{title}", font=("Microsoft YaHei", 16, "bold")).pack(
         pady=(14, 8))
+    tk.Button(root, text="授权状态", width=10,
+              command=lambda: open_license(root)).pack(pady=(0, 4))
 
     body = tk.Frame(root)
     body.pack()
@@ -292,7 +311,7 @@ README_SOURCE = """{title}（示例程序，由一机一码授权工具生成）
 业务程序接口（由壳的 context.py 提供，随时可调用）：
   from context import (clock_warning, is_activated, is_revoked,
                      remaining_seconds, remaining_text, rollback_strikes,
-                     license_status)
+                     license_status, show_license_dialog)
   is_activated("export")       # 整份授权有效且 export 未到期
   remaining_seconds("export")  # 剩余秒数；0 表示已到期
   remaining_text("export")     # 适合直接显示的中文文字
@@ -300,8 +319,9 @@ README_SOURCE = """{title}（示例程序，由一机一码授权工具生成）
   rollback_strikes()           # 累计异常回拨次数
   is_revoked()                 # 第三次异常后为 True
   license_status()             # 完整状态字典，每次调用都会重新校验
+  show_license_dialog(root)    # 在当前业务程序里打开授权状态/续期窗口
+                               # Tk 传窗口，PyQt/PySide 传 QWidget
 """
-
 PRESETS = [
     {
         "name": "小账本",

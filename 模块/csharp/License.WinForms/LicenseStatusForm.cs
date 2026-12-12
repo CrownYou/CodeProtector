@@ -1,4 +1,6 @@
 using System.Drawing;
+using System.IO;
+using System.Text.Json;
 using System.Windows.Forms;
 using LicenseCore;
 
@@ -16,6 +18,19 @@ public sealed class LicenseStatusForm : Form
     private readonly TextBox _token;
     private readonly Label _hint;
     private readonly IReadOnlyList<string> _allFeatures;
+    private readonly TableLayoutPanel _root;
+
+    /// <summary>窗口尺寸偏好，按 96 DPI 逻辑像素存在授权目录里，跨进程/跨会话保留。</summary>
+    private sealed class UiState
+    {
+        public int StatusWidth { get; set; }
+        public int StatusHeight { get; set; }
+    }
+
+    private const string UiStateFileName = "ui-state.json";
+
+    /// <summary>本次窗口里是否成功激活/续期过。</summary>
+    public bool LicenseChanged { get; private set; }
 
     public LicenseStatusForm(LicenseClient client, string productTitle,
         IEnumerable<string>? allFeatures = null, string contact = "")
@@ -38,6 +53,13 @@ public sealed class LicenseStatusForm : Form
         }
         ClientSize = new Size(720, 620);
         Font = new Font("Microsoft YaHei UI", 9F);
+        // 顺序很重要：先 AutoScaleDimensions 再 AutoScaleMode，反了就不会缩放
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        // 允许用户自由调整大小；最小尺寸防止被拖扁，尺寸在 OnLoad 里按 DPI 换算
+        FormBorderStyle = FormBorderStyle.Sizable;
+        MaximizeBox = true;
+        MinimumSize = new Size(720, 620);
 
         var root = new TableLayoutPanel
         {
@@ -59,6 +81,7 @@ public sealed class LicenseStatusForm : Form
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));   // buttons
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));   // hint
         Controls.Add(root);
+        _root = root;
 
         root.Controls.Add(new Label
         {
@@ -239,6 +262,7 @@ public sealed class LicenseStatusForm : Form
         try
         {
             _client.Activate(token);
+            LicenseChanged = true;
             RefreshStatus();
             _hint.Text = "激活成功。";
             MessageBox.Show(this, LicenseFacts.Describe(_client.Current!),
@@ -252,5 +276,83 @@ public sealed class LicenseStatusForm : Form
         {
             _hint.Text = "激活失败：" + error.Message;
         }
+    }
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        // MinimumSize 按当前屏幕 DPI 换算，96 DPI 下就是 720x620
+        var scale = DeviceDpi / 96f;
+        MinimumSize = new Size((int)(720 * scale), (int)(620 * scale));
+        if (LoadSavedSize() is { } saved)
+        {
+            var area = Screen.FromControl(this).WorkingArea;
+            ClientSize = new Size(
+                Math.Clamp((int)(saved.Width * scale), MinimumSize.Width, Math.Max(MinimumSize.Width, area.Width)),
+                Math.Clamp((int)(saved.Height * scale), MinimumSize.Height, Math.Max(MinimumSize.Height, area.Height)));
+        }
+        ApplyTextWrapWidth();
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        ApplyTextWrapWidth();
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (WindowState == FormWindowState.Normal)
+            SaveSize();
+        base.OnFormClosing(e);
+    }
+
+    private string UiStatePath => Path.Combine(_client.LicenseDirectory, UiStateFileName);
+
+    private Size? LoadSavedSize()
+    {
+        try
+        {
+            var path = UiStatePath;
+            if (!File.Exists(path))
+                return null;
+            var state = JsonSerializer.Deserialize<UiState>(File.ReadAllText(path));
+            if (state is null || state.StatusWidth < 400 || state.StatusHeight < 320)
+                return null;
+            return new Size(state.StatusWidth, state.StatusHeight);
+        }
+        catch
+        {
+            // 配置损坏不影响授权流程，按默认尺寸打开
+            return null;
+        }
+    }
+
+    private void SaveSize()
+    {
+        try
+        {
+            var state = new UiState
+            {
+                StatusWidth = (int)Math.Round(ClientSize.Width * 96.0 / DeviceDpi),
+                StatusHeight = (int)Math.Round(ClientSize.Height * 96.0 / DeviceDpi)
+            };
+            File.WriteAllText(UiStatePath, JsonSerializer.Serialize(state));
+        }
+        catch
+        {
+            // 写不了就下次再记，不打断关闭流程
+        }
+    }
+
+    /// <summary>让说明文字随窗口宽度换行，而不是固定 680 像素。</summary>
+    private void ApplyTextWrapWidth()
+    {
+        // 构造期间设置 ClientSize 也会触发 OnResize，此时字段尚未创建
+        if (_status is null || _hint is null)
+            return;
+        var width = Math.Max(260, ClientSize.Width - 36);
+        _status.MaximumSize = new Size(width, 0);
+        _hint.MaximumSize = new Size(width, 0);
     }
 }

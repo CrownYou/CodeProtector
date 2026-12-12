@@ -115,6 +115,13 @@ internal static class LicenseShellApi
 
     public static bool IsRevoked()
         => Invoke("IsRevoked") is true;
+
+    public static bool IsViewerAvailable()
+        => Invoke("IsViewerAvailable") is true;
+
+    /// <summary>在业务主窗口里打开授权查看/续期窗口。</summary>
+    public static bool ShowLicenseStatus(IntPtr owner)
+        => Invoke("ShowLicenseStatus", owner) is true;
 }
 """
 
@@ -181,8 +188,9 @@ internal sealed class MainForm : Form
             Dock = DockStyle.Fill,
             Padding = new Padding(24),
             ColumnCount = 1,
-            RowCount = 6
+            RowCount = 7
         };
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -233,6 +241,32 @@ internal sealed class MainForm : Form
             Font = new Font("Consolas", 9F),
             Text = "提示：未授权模块在启动器里不会被解密。"
         };
+
+        var licenseBox = new FlowLayoutPanel
+        {
+            AutoSize = true,
+            Dock = DockStyle.Fill,
+            FlowDirection = FlowDirection.RightToLeft
+        };
+        var licenseButton = new Button
+        {
+            Text = "授权状态 / 续期",
+            Width = 130,
+            Height = 30
+        };
+        licenseButton.Click += (_, _) =>
+        {
+            if (!LicenseShellApi.IsViewerAvailable())
+            {
+                _log.AppendText("请通过启动器运行后再打开授权窗口。\\n");
+                return;
+            }
+            var changed = LicenseShellApi.ShowLicenseStatus(Handle);
+            _log.AppendText(changed ? "授权已更新。\\n" : "授权状态未变更。\\n");
+        };
+        licenseBox.Controls.Add(licenseButton);
+        root.Controls.Add(licenseBox);
+
         root.Controls.Add(_log);
 
         root.Controls.Add(new Label
@@ -394,8 +428,10 @@ README = """%(name)s 是 C# 加壳示例。
   LicenseShellApi.ClockWarning()       // 只返回回拨警告
   LicenseShellApi.RollbackStrikes()    // 累计异常回拨次数
   LicenseShellApi.IsRevoked()          // 第三次异常后为 true
+  LicenseShellApi.IsViewerAvailable()  // 是否通过启动器运行
+  LicenseShellApi.ShowLicenseStatus(Handle) // 在业务主窗口里打开授权状态/续期窗口
 
-示例功能窗口会每秒调用这些接口刷新剩余时间，授权到期后自动关闭。
+主窗体里的「授权状态 / 续期」按钮已经演示了怎么调用；不需要再单独打开授权查看器。
 """
 
 DOC_FILE = os.path.join(resource_dir(), "模块", "csharp_sample_doc.md")

@@ -269,11 +269,11 @@ class FeatureUnavailable(Exception):
 
 只捕获 `FeatureUnavailable`，不要吞掉后伪造成功。
 
-### 4.3 `configure(runner, status_provider=None)` / `reset()`
+### 4.3 `configure(runner, status_provider=None, license_dialog_provider=None)` / `reset()`
 
 | 函数 | 谁调用 | 作用 |
 |---|---|---|
-| `configure(runner, status_provider=None)` | 启动器在跑主程序前调用一次 | 注入 runner 和授权状态接口 |
+| `configure(runner, status_provider=None, license_dialog_provider=None)` | 启动器在跑主程序前调用一次 | 注入 runner、授权状态接口和授权窗口接口 |
 | `reset()` | 测试 | 清掉 runner 和状态接口 |
 | `run_feature()` | 业务 | 通过 runner 执行收费功能 |
 
@@ -447,6 +447,76 @@ else:
 ```
 
 示例程序的功能窗口会每秒调用这些接口；期限到了自动关闭窗口。业务代码也可以在自己的 `after()` / 定时器里使用同样的方式。
+
+### 4.6 在业务程序里打开授权窗口
+
+不用再让客户双击 `授权查看.pyw`。业务程序可以直接调用：
+
+```python
+from context import show_license_dialog
+
+changed = show_license_dialog(parent)
+```
+
+- `parent`：Tkinter 的窗口/Toplevel，或 PyQt/PySide 的 `QWidget`；
+- 返回值：`True` 表示本次发生了激活/续期；
+- 客户关闭窗口但没有激活时返回 `False`；
+- 窗口里仍然可以查看功能、复制身份码、粘贴新授权码。
+
+#### Tkinter 主程序
+
+```python
+import tkinter as tk
+from context import show_license_dialog
+
+root = tk.Tk()
+
+def open_license():
+    if show_license_dialog(root):
+        refresh_license_ui()      # 激活后刷新自己的状态显示
+
+tk.Button(root, text="授权状态", command=open_license).pack()
+root.mainloop()
+```
+
+生成的示例程序已经在标题下面放了「授权状态」按钮。
+
+#### PyQt / PySide 主程序
+
+直接传当前窗口（`QMainWindow` / `QWidget`）即可，不需要把 Tk 窗口塞进 Qt：
+
+```python
+from PySide6.QtWidgets import QMainWindow, QPushButton
+from context import show_license_dialog
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        button = QPushButton("授权状态", self)
+        button.clicked.connect(self.open_license)
+
+    def open_license(self):
+        changed = show_license_dialog(self)
+        if changed:
+            self.refresh_license_ui()
+```
+
+支持：
+
+```text
+PyQt5 / PyQt6
+PySide2 / PySide6
+```
+
+程序会自动识别父窗口属于哪个 Qt 绑定，使用对应的 Qt 对话框；不会创建 Tk 根窗口。
+
+#### 注意事项
+
+- 必须在**主线程**调用，和普通窗口一样；
+- 业务程序必须通过启动器运行，`context` 才注入了授权窗口接口；
+- 直接 `python 主程序.py` 时调用会提示“授权窗口接口不可用”，这是正常的；
+- 如果业务程序使用 wxPython/其他 GUI，当前没有原生适配，仍可保留 `授权查看.pyw` 作为独立入口。
 
 ---
 
@@ -662,6 +732,7 @@ python 主程序.py
 | 功能到期 | 1 天授权，隔天启动 | 临期/到期提示，按钮失败 |
 | 新增功能 | 建文件、加按钮、扫描、发证 | 新按钮工作 |
 | 查看器 | 双击 `授权查看.pyw` | 功能/剩余天数/到期日 |
+| 业务内授权窗口 | Tk 或 PyQt/PySide 点「授权状态」 | 当前业务程序内弹出，不另开查看器 |
 
 ### 8.2 未加壳调试
 
@@ -759,11 +830,11 @@ context.configure(lambda code, *args, **kwargs: print("fake:", code))
 
 ### 9.4 客户续期
 
-1. 客户双击 `授权查看.pyw`；
+1. 客户在业务程序里点「授权状态」，或双击 `授权查看.pyw`；
 2. 复制身份码；
 3. 厂家重新签发；
-4. 客户粘贴新授权码；
-5. 重启主程序。
+4. 客户粘贴新授权码并激活；
+5. 业务程序按返回值刷新功能状态，无需重启。
 
 ---
 
@@ -862,9 +933,10 @@ FEATURE_FILE=src/func_<code>.py
 FEATURE_ENTRY=def run(*args, **kwargs)
 FEATURE_CODE=<code>
 FEATURE_CALL=run_feature("<code>")
-SHELL_INJECT=context.configure(feature_runner)
+SHELL_INJECT=context.configure(feature_runner, shell_status, core.show_license_dialog)
 SHELL_BOOT=启动器.py
 VIEWER=授权查看.pyw
+VIEWER_IN_APP=context.show_license_dialog(parent)
 PACKED_MAIN=main.bin
 PACKED_FEATURE=mod/<code>.bin
 ```
@@ -882,5 +954,7 @@ PACKED_FEATURE=mod/<code>.bin
 - [ ] 激活后对应按钮可用；
 - [ ] 未勾选功能仍失败；
 - [ ] `授权查看.pyw` 显示功能和剩余天数；
-- [ ] 续期后重启生效；
+- [ ] 业务程序内「授权状态」能弹出授权窗口；
+- [ ] PyQt/PySide 业务程序传 `self` 能弹出 Qt 版授权窗口；
+- [ ] 续期后主程序内的授权窗口和功能按钮能立即刷新；
 - [ ] 交付目录没有私钥/源码；确认未选中的 `func_*.py` 不是收费代码（它们会作为明文依赖复制）；

@@ -14,6 +14,7 @@ public sealed class ActivationForm : Form
     private readonly string _title;
     private readonly string _contact;
     private readonly Label _status;
+    private readonly TableLayoutPanel _root;
     private readonly TextBox _identity;
     private readonly TextBox _token;
     private readonly Label _path;
@@ -40,6 +41,9 @@ public sealed class ActivationForm : Form
         }
         ClientSize = new Size(680, 560);
         Font = new Font("Microsoft YaHei UI", 9F);
+        // 顺序很重要：先 AutoScaleDimensions 再 AutoScaleMode
+        AutoScaleDimensions = new SizeF(96F, 96F);
+        AutoScaleMode = AutoScaleMode.Dpi;
 
         var root = new TableLayoutPanel
         {
@@ -61,6 +65,7 @@ public sealed class ActivationForm : Form
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));   // buttons
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));   // path
         Controls.Add(root);
+        _root = root;
 
         root.Controls.Add(new Label
         {
@@ -249,5 +254,4 @@ public sealed class ActivationForm : Form
             _status.Text = "激活失败：" + error.Message;
         }
     }
-
 }

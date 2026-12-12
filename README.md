@@ -45,6 +45,12 @@
 客户可以查看每个功能的剩余天数和到期时间，复制身份码申请加购或续期；
 厂商在发证页粘贴新身份码，勾选功能后签发新的授权码。
 
+业务程序也可以直接调用内置授权窗口：
+
+- Python：`from context import show_license_dialog`，Tkinter 传窗口，PyQt/PySide 传 `QWidget`；
+- C#：`LicenseShellApi.ShowLicenseStatus(Handle)`，在当前 WinForms 主窗口内打开；
+- 不需要再启动 `授权查看.pyw` / `授权查看.cmd` 独立进程。
+
 ### 5. 发证数据库
 
 <img src="文档/截图/5.png" width="900" alt="发证数据库">
@@ -69,7 +75,8 @@
 
 - 一机一码授权工具：`一机一码授权工具.py`（Tkinter，六个页签：Python/C# 加壳、发证、数据库、客户、生成测试代码、设置）
 - 客户程序：构建目录里的 `启动器.py`（Python）或 `启动器.exe`（C#）
-- 授权查看器：构建目录里的 `授权查看.pyw`（Python）或 `授权查看.cmd`（C#）
+- 授权查看器：构建目录里的 `授权查看.pyw`（Python）或 `授权查看.cmd`（C#）；
+  也可以由业务程序直接调用内置授权窗口，不必再单独打开查看器。
 
 > 本文按功能组织；最后附一份**验收测试清单**，不需要可以跳过。
 
@@ -233,6 +240,7 @@ license_status()             # dict
 | `clock_warning()` | `str` | `""`、`"检测到第 1 次异常回拨；..."` | 只返回回拨警告，正常时为空 |
 | `rollback_strikes()` | `int` | `0`、`1`、`2`、`3` | 累计异常回拨次数 |
 | `is_revoked()` | `bool` | 第三次异常回拨后为 `True` | 是否已被封禁 |
+| `show_license_dialog(parent)` | `bool` | `True` / `False` | 在业务程序里打开授权窗口；Tk 传窗口，PyQt/PySide 传 QWidget |
 
 C# 生成的 `ShellApi.cs` 提供：
 
@@ -244,6 +252,8 @@ LicenseShellApi.StatusMessage();             // string
 LicenseShellApi.ClockWarning();              // string，只返回回拨警告
 LicenseShellApi.RollbackStrikes();           // int
 LicenseShellApi.IsRevoked();                 // bool
+LicenseShellApi.IsViewerAvailable();         // bool，是否通过启动器运行
+LicenseShellApi.ShowLicenseStatus(Handle);   // bool，在主窗口内打开授权窗口
 ```
 
 | 接口 | 返回类型 | 返回值示例 | 中文含义 |
@@ -255,6 +265,8 @@ LicenseShellApi.IsRevoked();                 // bool
 | `ClockWarning()` | `string` | `""`、`"检测到第 1 次异常回拨；..."` | 只返回回拨警告，正常时为空 |
 | `RollbackStrikes()` | `int` | `0`、`1`、`2`、`3` | 累计异常回拨次数 |
 | `IsRevoked()` | `bool` | 第三次异常回拨后为 `true` | 是否已被封禁 |
+| `IsViewerAvailable()` | `bool` | `true` / `false` | 是否通过启动器运行，能否打开授权窗口 |
+| `ShowLicenseStatus(IntPtr owner)` | `bool` | `true` / `false` | 在 owner 窗口内打开授权窗口；返回本次是否激活成功 |
 
 不传 `feature` 表示整份授权；传入功能代号表示该功能。每次调用都会重新校验授权。示例功能窗口每秒刷新这些值，到期后自动关闭。
 
@@ -508,15 +520,51 @@ python <dist>/启动器.py --dev
 
 ## 6. 授权查看器（授权查看.pyw）
 
-客户以后加买功能用，双击打开（`.pyw` 不弹黑框，前提是装了 Python）。
+客户以后加买功能用，可以双击打开（`.pyw` 不弹黑框，前提是装了 Python），
+也可以由业务程序直接调用内置窗口，不必单独打开这个文件。
 
 - 顶部：产品名、`已激活（正式授权）｜整份授权 2027-12-05 到期`；
 - 功能列表：`core 长期有效`、`功能A 剩 365 天（2027-12-05 到期）`、`功能B 未开通`；
 - 未开通下面提示"如需开通这些功能，把下面的身份码发给厂家"；
 - 新版本已删除的功能显示 **已下线**（橙色）；
 - 身份码 + `复制身份码`（始终带最新 `have`）；
-- 粘贴新授权码 → `激活` → 提示"已激活：…。请重启主程序后生效。"，窗口状态立刻刷新；
+- 粘贴新授权码 → `激活` → 状态立刻刷新，业务功能无需重启；
 - **没有试用按钮**（试用属于第一次启动的门）。
+
+### 6.1 在业务程序里调用
+
+Python 业务程序通过 `context.py` 调用，不需要直接 import 启动器或授权核心：
+
+```python
+from context import show_license_dialog
+
+# Tkinter
+show_license_dialog(root)
+
+# PyQt5 / PyQt6 / PySide2 / PySide6
+show_license_dialog(self)      # self 是 QMainWindow / QWidget
+```
+
+`show_license_dialog(parent)` 会自动识别宿主：
+
+- Tkinter 父窗口 → `Toplevel` 模态窗口；
+- Qt 父窗口 → 原生 Qt 对话框；
+- 不传父窗口 → Qt 程序用 Qt，其他程序用独立 Tk 窗口。
+
+返回 `True` 表示本次激活/续期成功，业务程序应刷新自己的状态。
+
+C# 业务程序通过反射桥调用：
+
+```csharp
+if (LicenseShellApi.IsViewerAvailable())
+{
+    var changed = LicenseShellApi.ShowLicenseStatus(Handle);
+    if (changed) RefreshLicenseUi();
+}
+```
+
+C# 窗口在业务主窗口内以 `ShowDialog(owner)` 打开，不启动第二个进程。
+生成的 Python/C# 示例程序都已经放了「授权状态」按钮，可直接参考。
 
 ---
 
@@ -580,10 +628,10 @@ python <dist>/启动器.py --dev
 
 ### 8.2 老客户加买新功能
 
-1. 客户双击 `授权查看.pyw` → 复制身份码（或发 `身份码.txt`）；
+1. 客户在业务程序点「授权状态」，或双击 `授权查看.pyw` → 复制身份码（或发 `身份码.txt`）；
 2. ② 发证：粘贴 → 产品自动选中、老功能自动勾上并锁定、天数=剩余；
 3. 勾新功能、填天数 → 签发（老功能被锁定，不会误删）；
-4. 客户在查看器粘贴激活 → 重启主程序。
+4. 客户在业务窗口/查看器粘贴激活 → 业务程序按返回值刷新功能，无需重启。
 
 ### 8.3 续期
 
@@ -651,14 +699,16 @@ python <dist>/启动器.py --dev
 - [ ] 私钥选错（另一个产品的）→ 报"不是同一套"或验签失败，不签发。
 - [ ] 签发成功 → ③ 数据库里多一条，`licenses.token` 保存完整授权码；GUI 不再生成 txt 存档。
 
-### E. 授权查看器
+### E. 授权查看器 / 业务内授权窗口
 
 - [ ] 双击 `授权查看.pyw` → 窗口标题 `名称 - 授权状态`，状态与功能列表正确。
+- [ ] 业务程序点「授权状态」→ 当前程序内弹出，不启动第二个查看器。
+- [ ] Python Tk 宿主、PyQt/PySide 宿主都能正常弹出并关闭。
 - [ ] `core` 显示"长期有效"；已买功能显示剩余天数；没买的显示"未开通"。
 - [ ] 有未开通功能时，列表下方有"如需开通这些功能，把下面的身份码发给厂家"。
 - [ ] 点复制身份码 → 剪贴板里是最新身份码。
-- [ ] 粘一个新授权码 → 激活 → 提示"请重启主程序后生效"，列表立即刷新。
-- [ ] 重启主程序 → 新功能按钮可用。
+- [ ] 粘一个新授权码 → 激活 → 列表立即刷新，业务功能无需重启。
+- [ ] 重启主程序 → 新功能按钮仍可用。
 - [ ] 激活前，`授权/<标识>/历史/` 里出现一份旧授权备份。
 
 ### F. 到期提醒

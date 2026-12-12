@@ -1,4 +1,5 @@
 using LicenseCore;
+using LicenseCore.WinForms;
 
 namespace LicenseLauncher;
 
@@ -9,8 +10,50 @@ namespace LicenseLauncher;
 public static class ShellApi
 {
     private static LicenseClient? _client;
+    private static string _title = "";
+    private static string _contact = "";
+    private static IReadOnlyList<string> _features = Array.Empty<string>();
 
-    public static void Attach(LicenseClient client) => _client = client;
+    public static void Attach(LicenseClient client)
+        => Attach(client, "授权状态", Array.Empty<string>(), "");
+
+    public static void Attach(LicenseClient client, string title,
+        IEnumerable<string>? features = null, string contact = "")
+    {
+        _client = client;
+        _title = string.IsNullOrWhiteSpace(title) ? "授权状态" : title;
+        _contact = contact ?? "";
+        _features = (features ?? Array.Empty<string>()).Distinct(
+            StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    public static bool IsViewerAvailable() => _client is not null;
+
+    /// <summary>
+    /// 在业务主窗口里打开授权查看/续期窗口。
+    /// owner 传主窗口句柄；返回 true 表示本次激活成功，业务层应刷新状态。
+    /// </summary>
+    public static bool ShowLicenseStatus(IntPtr owner)
+    {
+        var client = _client;
+        if (client is null) return false;
+        using var form = new LicenseStatusForm(client, _title, _features, _contact)
+        {
+            StartPosition = FormStartPosition.CenterParent,
+            ShowInTaskbar = false
+        };
+        if (owner == IntPtr.Zero)
+            form.ShowDialog();
+        else
+            form.ShowDialog(new WindowWrapper(owner));
+        return form.LicenseChanged;
+    }
+
+    private sealed class WindowWrapper : IWin32Window
+    {
+        public WindowWrapper(IntPtr handle) => Handle = handle;
+        public IntPtr Handle { get; }
+    }
 
     public static bool IsActivated(string? feature = null)
     {

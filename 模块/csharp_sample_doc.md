@@ -512,8 +512,40 @@ private void RunPaid(string label, string code, Func<string> action)
 | `LicenseShellApi.ClockWarning()` | `string` | `""`、`"检测到第 1 次异常回拨；..."` | 只返回异常回拨警告；正常时为空字符串 |
 | `LicenseShellApi.RollbackStrikes()` | `int` | `0`、`1`、`2`、`3` | 累计异常回拨次数；第三次会触发封禁 |
 | `LicenseShellApi.IsRevoked()` | `bool` | `true` / `false` | 是否已因第三次异常回拨被封禁 |
+| `LicenseShellApi.IsViewerAvailable()` | `bool` | `true` / `false` | 当前是否通过启动器运行，能否打开授权窗口 |
+| `LicenseShellApi.ShowLicenseStatus(IntPtr owner)` | `bool` | `true` / `false` | 在 owner 窗口内打开授权查看/续期窗口；返回本次是否激活成功 |
 
 `feature` 不传时表示**整份授权**；传入功能代号时表示**该功能**。
+
+#### 在业务程序里打开授权窗口
+
+不用再单独双击 `授权查看.cmd`。主窗体里加一个按钮：
+
+```csharp
+private void OpenLicense()
+{
+    if (!LicenseShellApi.IsViewerAvailable())
+    {
+        _log.AppendText("请通过启动器运行后再打开授权窗口。\n");
+        return;
+    }
+
+    var changed = LicenseShellApi.ShowLicenseStatus(Handle);
+    _log.AppendText(changed ? "授权已更新。\n" : "授权状态未变更。\n");
+    if (changed)
+        RefreshLicenseUi();
+}
+```
+
+生成的 C# 示例程序已经在主窗体放了「授权状态 / 续期」按钮，调用方式就是上面这段。
+
+说明：
+
+- `owner` 传主窗体句柄 `Handle`；
+- 窗口以模态方式打开，客户关闭后主程序继续；
+- 返回 `true` 表示本次激活/续期成功，业务层应刷新自己的状态标签/按钮；
+- 窗口内部仍然使用同一套验签、设备绑定和激活逻辑；
+- 不支持在没有通过启动器运行的情况下打开。
 
 #### 返回值说明
 
@@ -589,6 +621,7 @@ statusLabel.ForeColor = LicenseShellApi.RemainingSeconds("report") <= 0
 
 > `ShellApi.cs` 通过反射调用启动器中的 `LicenseLauncher.ShellApi`，所以主程序不需要额外引用启动器程序集。
 > 如果主程序没有通过启动器运行，所有接口会安全返回 `false`、`0` 或 `"未通过启动器运行"`。
+> `ShowLicenseStatus` 在业务进程内以模态窗口打开，不再启动第二个查看器进程。
 
 ## 4.4 `Feature.<功能类前缀>/Feature.<功能类前缀>.csproj`
 
@@ -867,6 +900,7 @@ dotnet run --project "@@NAME@@/@@NAME@@.csproj"
 | 全部授权 | 勾全部功能 | 所有收费按钮可用 |
 | 功能到期 | 授权 1 天，隔天启动 | 临期/到期提示；收费按钮失败 |
 | 授权查看器 | 双击 `授权查看.cmd` | 看到功能、剩余天数、到期日 |
+| 业务内授权窗口 | 主窗体点「授权状态 / 续期」 | 当前 WinForms 程序内弹出，不另开查看器 |
 | 新增功能 | 建工程、加引用、加按钮、扫描、发证 | 新按钮按预期工作 |
 
 ### 8.2 手动测试免费/收费
@@ -962,11 +996,11 @@ C# 的 dist 来自 `dotnet publish`，不是直接复制项目目录。
 
 ### 9.4 客户续期/加买
 
-1. 客户双击 `授权查看.cmd`；
+1. 客户在主程序里点「授权状态 / 续期」，或双击 `授权查看.cmd`；
 2. 复制身份码；
 3. 厂家重新签发；
-4. 客户粘贴新授权码；
-5. 重启主程序生效。
+4. 客户粘贴新授权码并激活；
+5. 返回主程序后按 `ShowLicenseStatus` 返回值刷新，无需重启。
 
 ---
 
@@ -1105,6 +1139,7 @@ PACKED_MAIN=@@NAME@@.dll (encrypted)
 PACKED_FEATURES=dll/Feature.<功能类前缀>.dll.bin
 LAUNCHER=启动器.exe
 VIEWER=授权查看.cmd
+VIEWER_IN_APP=LicenseShellApi.ShowLicenseStatus(owner)
 ```
 
 ---
@@ -1121,6 +1156,7 @@ VIEWER=授权查看.cmd
 - [ ] 发证勾选后对应按钮可用；
 - [ ] 未勾选功能仍然失败；
 - [ ] 授权查看器显示功能和天数；
-- [ ] 续期后重启生效；
+- [ ] 主程序「授权状态 / 续期」能打开内置窗口；
+- [ ] 续期后主程序内的授权状态能刷新；
 - [ ] `dll/` 里没有明文 `Feature.*.dll`；
 - [ ] 没有把私钥/授权码写进源码或交付目录。
