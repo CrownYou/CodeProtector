@@ -18,6 +18,7 @@ public sealed class LicenseStatusForm : Form
     private readonly TextBox _token;
     private readonly Label _hint;
     private readonly IReadOnlyList<string> _allFeatures;
+    private readonly IReadOnlyDictionary<string, FeatureInfo> _featureInfo;
     private readonly TableLayoutPanel _root;
 
     /// <summary>窗口尺寸偏好，按 96 DPI 逻辑像素存在授权目录里，跨进程/跨会话保留。</summary>
@@ -33,12 +34,14 @@ public sealed class LicenseStatusForm : Form
     public bool LicenseChanged { get; private set; }
 
     public LicenseStatusForm(LicenseClient client, string productTitle,
-        IEnumerable<string>? allFeatures = null, string contact = "")
+        IEnumerable<string>? allFeatures = null, string contact = "",
+        IReadOnlyDictionary<string, FeatureInfo>? featureInfo = null)
     {
         _client = client;
         _title = productTitle;
         _contact = contact ?? "";
         _allFeatures = (allFeatures ?? Array.Empty<string>()).ToList();
+        _featureInfo = featureInfo ?? new Dictionary<string, FeatureInfo>();
         Text = productTitle + " - 授权状态";
         StartPosition = FormStartPosition.CenterScreen;
         MinimizeBox = true;
@@ -117,9 +120,10 @@ public sealed class LicenseStatusForm : Form
             HeaderStyle = ColumnHeaderStyle.Nonclickable
         };
         _features.Columns.Add("功能", 180);
-        _features.Columns.Add("状态", 110);
-        _features.Columns.Add("剩余", 120);
-        _features.Columns.Add("到期", 150);
+        _features.Columns.Add("说明", 220);
+        _features.Columns.Add("状态", 80);
+        _features.Columns.Add("剩余", 100);
+        _features.Columns.Add("到期", 110);
         root.Controls.Add(_features);
 
         root.Controls.Add(new Label
@@ -200,7 +204,9 @@ public sealed class LicenseStatusForm : Form
         {
             foreach (var row in LicenseFacts.Rows(entitlement, _allFeatures, _client.EffectiveNow))
             {
-                var item = new ListViewItem(row.Feature);
+                _featureInfo.TryGetValue(row.Feature, out var info);
+                var item = new ListViewItem(info?.name ?? row.Feature);
+                item.SubItems.Add(info?.description ?? "");
                 item.SubItems.Add(row.Status);
                 item.SubItems.Add(row.Remaining);
                 item.SubItems.Add(row.Expiry);
@@ -215,7 +221,9 @@ public sealed class LicenseStatusForm : Form
                          .Distinct(StringComparer.OrdinalIgnoreCase)
                          .OrderBy(name => name, StringComparer.OrdinalIgnoreCase))
             {
-                var item = new ListViewItem(feature);
+                _featureInfo.TryGetValue(feature, out var info);
+                var item = new ListViewItem(info?.name ?? feature);
+                item.SubItems.Add(info?.description ?? "");
                 item.SubItems.Add("未开通");
                 item.SubItems.Add("-");
                 item.SubItems.Add("-");

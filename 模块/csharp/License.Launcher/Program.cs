@@ -113,7 +113,8 @@ internal static class Program
     private static int RunViewer()
     {
         var (config, client, title, contact) = Prepare();
-        Application.Run(new LicenseStatusForm(client, title, config.modules.Keys, contact));
+        Application.Run(new LicenseStatusForm(client, title, config.modules.Keys,
+            contact, config.feature_info));
         return 0;
     }
 
@@ -173,7 +174,8 @@ internal static class Program
     {
         var baseDir = AppContext.BaseDirectory;
         var (config, client, title, contact) = Prepare();
-        ShellApi.Attach(client, title, config.modules.Keys, contact);
+        ShellApi.Attach(client, title, config.modules.Keys, contact,
+            config.feature_info);
         var justActivated = false;
         if (!client.Status.Valid)
         {

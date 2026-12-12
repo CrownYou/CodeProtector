@@ -83,6 +83,22 @@ if (LicenseShellApi.IsViewerAvailable())
 `ShowLicenseStatus` 在业务主窗口内用 `ShowDialog(owner)` 打开
 `LicenseStatusForm`，不会启动第二个查看器进程。
 
+## 功能名称
+
+C# 功能类上加：
+
+```csharp
+using System.ComponentModel;
+
+[DisplayName("导出 Excel")]
+[Description("把当前账本导出为 .xlsx")]
+public sealed class ExportFeature { ... }
+```
+
+加壳扫描会读取 `.cs` 源码，生成 `功能清单.json`，并写入 `配置.json` 的
+`feature_info`。客户端查看器显示中文名和说明；授权代号和签名不变。
+没有写元数据的老功能，用旧别名、常见代号预设、代号美化兜底。
+
 ## 协议要点
 
 - 身份码：`LCR1.<base64url(canonical_json)>`；

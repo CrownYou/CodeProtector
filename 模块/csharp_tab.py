@@ -13,6 +13,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 import 打包
 import 密钥
 import csharp_pack
+import 功能元数据
 import 产品登记
 import alias_ui
 import key_password_ui
@@ -256,6 +257,7 @@ class CSharpPackTab(ttk.Frame):
         self.features = []          # (code, assembly, filename)
         self.candidates = []        # (assembly, filename)
         self.aliases = {}           # code -> 人类可读别名
+        self.feature_info = {}      # code -> 源码元数据
         self.app_info = {}          # 启动器图标/作者/版本信息
         self.feature_count_var = tk.StringVar(value="已选择功能：0 个")
         self.main_var = tk.StringVar()
@@ -287,13 +289,13 @@ class CSharpPackTab(ttk.Frame):
 
         self.scan_button = None  # 在功能表格右侧的按钮组里创建
 
-        box = ttk.LabelFrame(self, text="收费功能 DLL（代号 / 别名 / 文件）",
+        box = ttk.LabelFrame(self, text="收费功能 DLL（代号 / 显示名 / 文件）",
                              padding=8)
         box.pack(fill="both", expand=False)
         self.tree = ttk.Treeview(box, columns=("code", "alias", "file"),
                                  show="headings", height=4)
         self.tree.heading("code", text="代号")
-        self.tree.heading("alias", text="别名")
+        self.tree.heading("alias", text="显示名")
         self.tree.heading("file", text="文件")
         self.tree.column("code", width=130)
         self.tree.column("alias", width=170)
@@ -500,6 +502,7 @@ class CSharpPackTab(ttk.Frame):
         self.features = []
         self.candidates = []
         self.aliases = {}
+        self.feature_info = {}
         self.feature_count_var.set("已选择功能：0 个")
         self.tree.delete(*self.tree.get_children())
         self.cand_list.delete(0, "end")
@@ -575,12 +578,22 @@ class CSharpPackTab(ttk.Frame):
         self.candidates = candidates
         self.scan_source = source
         self._temp_source = temp_source
+        self.feature_info = {}
+        for code, assembly, _filename in features:
+            source_cs = 功能元数据.csharp_source_for(
+                self.main_var.get().strip(), assembly, code)
+            if source_cs:
+                item = 功能元数据.csharp_metadata(source_cs)
+                if item:
+                    self.feature_info[code] = item
         product = 打包.product_id(self.name_var.get().strip())
         self.aliases = alias_ui.load_aliases(
             product, [code for code, _assembly, _filename in features])
         self._refresh_lists()
         self.log("主程序：%s" % (self.name_var.get().strip() + ".dll"))
         self.log("功能 DLL：%d 个" % len(self.features))
+        if self.feature_info:
+            self.log("从源码读取到 %d 个功能名称" % len(self.feature_info))
         for code, _assembly, filename in self.features:
             self.log("  %s -> %s" % (code, filename))
         if not self.features:
@@ -596,8 +609,9 @@ class CSharpPackTab(ttk.Frame):
             "已选择功能：%d 个" % len(self.features))
         self.tree.delete(*self.tree.get_children())
         for code, assembly, filename in self.features:
+            info = self.feature_info.get(code) or {}
             self.tree.insert("", "end", values=(
-                code, self.aliases.get(code, ""), filename))
+                code, info.get("name", "") or self.aliases.get(code, ""), filename))
         self.cand_list.delete(0, "end")
         for assembly, filename in self.candidates:
             self.cand_list.insert("end", "%s  -  %s" % (assembly, filename))
@@ -610,9 +624,13 @@ class CSharpPackTab(ttk.Frame):
                 for code, _assembly, filename in self.features]
         product_name = self.name_var.get().strip() or "（未填）"
         note = ("别名按产品名称保存。当前产品：%s。\n"
-                "重新打开工具时，产品名称一致才能自动读回这里的别名。"
+                "源码里已有名称时以源码为准；这里会先填入源码名称。"
                 % product_name)
-        result = alias_ui.ask(self, rows, self.aliases, "别名管理", note)
+        initial_aliases = dict(self.aliases)
+        for code, info in self.feature_info.items():
+            if info.get("name"):
+                initial_aliases[code] = info["name"]
+        result = alias_ui.ask(self, rows, initial_aliases, "别名管理", note)
         if result is None:
             return
         self.aliases = result
@@ -714,7 +732,7 @@ class CSharpPackTab(ttk.Frame):
                     return
                 path, backup = 密钥.create_keys(name, password=password), ""
             issuer, _resolved, _status, _detail = 密钥.load_issuer(
-                product, path, password=password)
+                product, path, password=password, allow_mismatch=True)
             self.key_var.set(path)
             self.key_password_var.set(password)
             密钥.bind_public(product, 密钥.remember_public(name, issuer))

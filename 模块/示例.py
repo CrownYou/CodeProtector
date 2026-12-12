@@ -281,6 +281,9 @@ def show_paid_window(title, code):
 FEATURE_SOURCE = '''# -*- coding: utf-8 -*-
 """示例收费功能：{title}。"""
 
+FEATURE_TITLE = {title_literal}
+FEATURE_DESCRIPTION = {description_literal}
+
 from UI import show_paid_window
 
 
@@ -306,6 +309,7 @@ README_SOURCE = """{title}（示例程序，由一机一码授权工具生成）
 改代码：
   - 主程序在根目录；免费功能直接写在 主程序.py 里；
   - 收费功能是 src/func_<代号>.py，代号就是授权里的功能名，别随便改；
+  - 功能文件顶部的 FEATURE_TITLE / FEATURE_DESCRIPTION 会变成客户看到的中文名和说明；
   - 想加收费功能：新建 src/func_<代号>.py，再在 主程序.py 里 run_feature("<代号>")。
 
 业务程序接口（由壳的 context.py 提供，随时可调用）：
@@ -413,7 +417,10 @@ def generate(parent_dir, index, free_count, paid_count, overwrite=False,
     for code, label in plan_data["paid"]:
         with open(os.path.join(src, "func_%s.py" % code), "w",
                   encoding="utf-8") as handle:
-            handle.write(FEATURE_SOURCE.format(title=label, code=code))
+            handle.write(FEATURE_SOURCE.format(
+                title=label, code=code,
+                title_literal=repr(label),
+                description_literal=repr("运行「%s」示例功能" % label)))
 
     free_list = "\n".join("  - %s" % button for _code, button in plan_data["free"])
     paid_list = "\n".join("  - %s（代号 %s）" % (label, code)

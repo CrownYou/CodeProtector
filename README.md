@@ -51,6 +51,43 @@
 - C#：`LicenseShellApi.ShowLicenseStatus(Handle)`，在当前 WinForms 主窗口内打开；
 - 不需要再启动 `授权查看.pyw` / `授权查看.cmd` 独立进程。
 
+### 4.1 功能名称来自功能源码
+
+程序员不再维护额外的别名表。功能源码里写一次：
+
+Python：
+
+```python
+FEATURE_TITLE = "导出 Excel"
+FEATURE_DESCRIPTION = "把当前账本导出为 .xlsx"
+FEATURE_GROUP = "数据"
+```
+
+C#：
+
+```csharp
+[DisplayName("导出 Excel")]
+[Description("把当前账本导出为 .xlsx")]
+public sealed class ExportFeature { ... }
+```
+
+加壳扫描时自动读取，优先于旧别名，然后生成：
+
+```text
+功能清单.json
+```
+
+它会同时进入 `配置.json` 的 `feature_info` 和构建目录根部的 `功能清单.json`。
+客户端查看器显示中文名和说明，代号放在小字里方便售后。
+
+没有写元数据的老功能按以下顺序兜底：
+
+```text
+旧别名 → 常见代号预设 → 代号美化
+```
+
+显示名只影响界面，不影响授权代号、签名和授权匹配。
+
 ### 5. 发证数据库
 
 <img src="文档/截图/5.png" width="900" alt="发证数据库">
@@ -121,6 +158,7 @@ CodeProtector/
     发证.py              发证（控制台版也在这里）
     密钥.py              密钥路径、公钥绑定
     产品登记.py          标识 → 名称/功能
+    功能元数据.py        从源码提取功能名称/说明，生成功能清单
     记录.py              发证数据库（SQLite）
     示例.py              测试代码生成器
     启动器模板.py        启动器模板
@@ -155,7 +193,8 @@ lib/UI.py            免费功能/收费功能共用的界面渲染（依赖文�
 src/其他辅助模块.py   主程序/功能依赖的辅助模块（明文）
 data/、图片等        依赖的数据文件，按相对路径复制
 licensing/           授权库副本
-配置.json            product/title/certificate/main/context/features/source/built_at
+功能清单.json        客户端显示名/说明/分组（从功能源码生成）
+配置.json            product/title/certificate/main/context/features/feature_info/source/built_at
 程序密钥.bin         加密 main.bin 的密钥（随程序发布）
 授权/<产品标识>/     license.dat（DPAPI 加密）、身份码.txt、历史/
 ```

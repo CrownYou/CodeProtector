@@ -86,7 +86,8 @@ python -m py_compile 主程序.py context.py src\func_*.py
   启动器.py            验授权、注入 runner、解密并启动主程序
   授权核心.py          授权窗口/状态/格式化的共享代码
   licensing/           协议、指纹、存储、token、featurekit
-  配置.json            产品标识/公钥声明/主程序映射
+  配置.json            产品标识/公钥声明/主程序映射/功能清单
+  功能清单.json        客户端显示名和说明（加壳时从源码生成）
   main.bin             主程序加密后的文件
   程序密钥.bin         主程序解密密钥
   src/
@@ -115,6 +116,7 @@ python -m py_compile 主程序.py context.py src\func_*.py
 | `开发文档.md` | 本文档 | 生成器 |
 | `启动器.py` | 验授权、解密主程序、加载功能 | 加壳工具生成 |
 | `授权核心.py` | 激活/状态/功能列表等 UI | 加壳工具生成 |
+| `功能清单.json` | 客户看到的显示名、说明、分组 | 加壳工具从源码生成 |
 | `licensing/` | 密码学、机器指纹、授权存储 | 加壳工具生成 |
 | `配置.json` | 运行时映射，**不要手改** | 加壳工具生成 |
 | `main.bin` / `mod/*.bin` | 加密数据 | 加壳工具生成 |
@@ -518,6 +520,38 @@ PySide2 / PySide6
 - 直接 `python 主程序.py` 时调用会提示“授权窗口接口不可用”，这是正常的；
 - 如果业务程序使用 wxPython/其他 GUI，当前没有原生适配，仍可保留 `授权查看.pyw` 作为独立入口。
 
+### 4.7 功能名称写在功能源码里
+
+功能文件顶部写：
+
+```python
+FEATURE_TITLE = "导出 Excel"
+FEATURE_DESCRIPTION = "把当前账本导出为 .xlsx"
+FEATURE_GROUP = "数据"
+```
+
+- `FEATURE_TITLE` 或 `FEATURE_NAME`：客户看到的名称；
+- `FEATURE_DESCRIPTION`：一句话说明，可空；
+- `FEATURE_GROUP`：可选分组；
+- 也支持 `FEATURE_INFO = {"name": "...", "description": "...", "group": "..."}`；
+- 只读模块顶层的字面量，不 import、不执行功能代码。
+
+加壳时自动读取，生成 `功能清单.json`，客户端查看器显示：
+
+```text
+导出 Excel
+把当前账本导出为 .xlsx
+代号 export
+```
+
+没有写元数据的老功能，按以下顺序兜底：
+
+```text
+旧别名 → 常见代号预设 → 代号美化
+```
+
+源码元数据优先于旧别名；改了代码里的名字，下次加壳就会更新，不会被旧别名改回去。
+
 ---
 
 ## 5. 文件与对象参考
@@ -731,8 +765,9 @@ python 主程序.py
 | 全部授权 | 勾全部功能 | 全部收费按钮可用 |
 | 功能到期 | 1 天授权，隔天启动 | 临期/到期提示，按钮失败 |
 | 新增功能 | 建文件、加按钮、扫描、发证 | 新按钮工作 |
-| 查看器 | 双击 `授权查看.pyw` | 功能/剩余天数/到期日 |
+| 查看器 | 双击 `授权查看.pyw` | 功能/剩余天数/到期日，显示中文名和说明 |
 | 业务内授权窗口 | Tk 或 PyQt/PySide 点「授权状态」 | 当前业务程序内弹出，不另开查看器 |
+| 功能名称 | 加壳扫描 | 表格自动填出 `FEATURE_TITLE`，客户查看器显示中文名 |
 
 ### 8.2 未加壳调试
 
@@ -937,6 +972,8 @@ SHELL_INJECT=context.configure(feature_runner, shell_status, core.show_license_d
 SHELL_BOOT=启动器.py
 VIEWER=授权查看.pyw
 VIEWER_IN_APP=context.show_license_dialog(parent)
+FEATURE_META=FEATURE_TITLE / FEATURE_DESCRIPTION / FEATURE_GROUP
+FEATURE_CATALOG=功能清单.json
 PACKED_MAIN=main.bin
 PACKED_FEATURE=mod/<code>.bin
 ```
@@ -954,6 +991,7 @@ PACKED_FEATURE=mod/<code>.bin
 - [ ] 激活后对应按钮可用；
 - [ ] 未勾选功能仍失败；
 - [ ] `授权查看.pyw` 显示功能和剩余天数；
+- [ ] 查看器显示 `FEATURE_TITLE` 里的中文名和说明，而不是只有代号；
 - [ ] 业务程序内「授权状态」能弹出授权窗口；
 - [ ] PyQt/PySide 业务程序传 `self` 能弹出 Qt 版授权窗口；
 - [ ] 续期后主程序内的授权窗口和功能按钮能立即刷新；

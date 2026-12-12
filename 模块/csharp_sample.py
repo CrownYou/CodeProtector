@@ -55,8 +55,12 @@ FEATURE_CSPROJ = """<Project Sdk="Microsoft.NET.Sdk">
 </Project>
 """
 
-FEATURE_SOURCE = """namespace Feature.%(pascal)s;
+FEATURE_SOURCE = """using System.ComponentModel;
 
+namespace Feature.%(pascal)s;
+
+[DisplayName("%(label)s")]
+[Description("运行「%(label)s」示例功能")]
 public sealed class %(pascal)sFeature
 {
     public string Name => "%(label)s";
@@ -419,6 +423,10 @@ README = """%(name)s 是 C# 加壳示例。
 4. 扫描 C# 项目，选中 Feature.* 功能 DLL；
 5. 开始加壳，输出绿色包；
 6. 运行 启动器.exe 复制身份码，回「发证」签发，粘回激活。
+
+功能类上写 [DisplayName("中文名")] 和 [Description("一句话说明")]，
+加壳时会自动生成 功能清单.json，客户查看器就显示中文名和说明，
+不用再维护额外的别名表。
 
 业务程序接口（由启动器提供，生成到 ShellApi.cs）：
   LicenseShellApi.IsActivated("report")

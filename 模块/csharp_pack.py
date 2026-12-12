@@ -17,6 +17,7 @@ from runtime_paths import resource_dir
 from licensing import Issuer
 import 产品登记
 import 密钥
+import 功能元数据
 
 CSHARP_DIR = os.path.join(resource_dir(), "模块", "csharp")
 DEFAULT_ICON = os.path.join(CSHARP_DIR, "Default.ico")
@@ -176,7 +177,7 @@ def write_viewer_launcher(output):
 
 
 def write_config(output, product, title, certificate, main_dll, modules,
-                 contact=""):
+                 contact="", feature_info=None):
     config = {
         "v": 1,
         "product": product,
@@ -184,6 +185,7 @@ def write_config(output, product, title, certificate, main_dll, modules,
         "certificate": certificate,
         "main": main_dll,
         "modules": modules,
+        "feature_info": feature_info or {},
         "contact": str(contact or "").strip(),
     }
     with open(os.path.join(output, "配置.json"), "w", encoding="utf-8") as handle:
@@ -258,9 +260,25 @@ def pack(project, name, private_key, output, module_files, publish=True,
         main_pdb = os.path.splitext(os.path.join(output, main_dll))[0] + ".pdb"
         if os.path.exists(main_pdb):
             os.remove(main_pdb)
+        # 功能清单：源码元数据优先，旧别名只给老功能兜底
+        metadata = {}
+        for code, assembly, _path in module_files:
+            source_cs = 功能元数据.csharp_source_for(project, assembly, code)
+            if source_cs:
+                item = 功能元数据.csharp_metadata(source_cs)
+                if item:
+                    metadata[code] = item
+        catalog = 功能元数据.build_catalog(
+            [code for code, _assembly, _path in module_files],
+            metadata, aliases)
+        功能元数据.write_catalog(output, catalog)
+        for code, item in catalog["features"].items():
+            if code in modules:
+                modules[code]["name"] = item.get("name") or code
+
         certificate = issuer.product_statement(name)
         write_config(output, product, name, certificate, main_dll, modules,
-                     contact=contact)
+                     contact=contact, feature_info=catalog["features"])
         launcher = build_launcher(issuer.public_key_pem().decode("ascii"),
                                   program_key, output, product, name, main_dll,
                                   modules, app_info=app_info)
@@ -268,8 +286,12 @@ def pack(project, name, private_key, output, module_files, publish=True,
         if os.path.abspath(launcher) != os.path.abspath(target_launcher):
             os.replace(launcher, target_launcher)
         write_viewer_launcher(output)
+        resolved_aliases = {
+            code: item["name"] for code, item in catalog["features"].items()
+            if item.get("name")
+        }
         产品登记.register(product, name, sorted(modules),
-                         aliases=aliases or {}, app_info=app_info,
+                         aliases=resolved_aliases, app_info=app_info,
                          contact=contact)
         return {"output": output, "product": product, "launcher": target_launcher,
                 "modules": modules, "plain_features": plain_features}

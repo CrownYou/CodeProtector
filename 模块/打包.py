@@ -6,7 +6,8 @@
     func_<代号>.py   一个收费功能一个文件，入口必须叫 run()，加密成 mod/<代号>.bin
     context.py       组合根注入点，原样发出去
 
-没有包、没有功能清单、没有装饰器：收费功能就是"独立的文件"，代号就是文件名。
+没有包、没有装饰器：收费功能就是"独立的文件"，代号就是文件名。
+功能文件顶部的 FEATURE_TITLE / FEATURE_DESCRIPTION 会生成客户端功能清单。
 """
 import ast
 import hashlib
@@ -27,6 +28,7 @@ sys.path.insert(0, MODULE_DIR)        # 模块/licensing + 密钥/产品登记
 
 import 密钥  # noqa: E402
 import 产品登记  # noqa: E402
+import 功能元数据  # noqa: E402
 from licensing import featurekit  # noqa: E402
 
 CONTEXT_FILE = "context.py"
@@ -363,7 +365,20 @@ def build(main_path, features, name, build_dir, issuer, private_path,
         for item in plain_features:
             print("    - %s" % item)
 
-    # 4) 配置：启动器只要这些
+    # 4) 功能清单：源码元数据优先，旧别名只给老功能兜底
+    metadata = {}
+    for code, filename in features:
+        path = source_file(program_dir, filename)
+        if path:
+            item = 功能元数据.python_metadata(path)
+            if item:
+                metadata[code] = item
+    catalog = 功能元数据.build_catalog(codes, metadata, aliases)
+    catalog_path = 功能元数据.write_catalog(build_dir, catalog)
+    print("  功能清单  %-18s -> %s" % (
+        "功能清单.json", os.path.basename(catalog_path)))
+
+    # 5) 配置：启动器只要这些
     certificate = issuer.product_statement(name)
     config = {
         "product": product,
@@ -372,6 +387,7 @@ def build(main_path, features, name, build_dir, issuer, private_path,
         "main": os.path.basename(main_path),
         "context": CONTEXT_FILE,
         "features": codes,
+        "feature_info": catalog["features"],
         "contact": str(contact or "").strip(),
         "source": program_dir,
         "built_at": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -379,7 +395,7 @@ def build(main_path, features, name, build_dir, issuer, private_path,
     with open(os.path.join(build_dir, "配置.json"), "w", encoding="utf-8") as handle:
         json.dump(config, handle, ensure_ascii=False, indent=2)
 
-    # 5) 授权核心：把公钥写死进去（不发布单独的 公钥.pem，否则谁都能换掉它）
+    # 6) 授权核心：把公钥写死进去（不发布单独的 公钥.pem，否则谁都能换掉它）
     stale_public = os.path.join(build_dir, "公钥.pem")
     if os.path.exists(stale_public):
         os.remove(stale_public)          # 清掉旧版本遗留的公钥文件
@@ -420,7 +436,12 @@ def build(main_path, features, name, build_dir, issuer, private_path,
     print("收费功能：%s" % ("、".join(codes) or "（没有收费功能）"))
     print("本次使用的私钥文件：%s" % private_path)
     print("构建目录：%s" % rel(build_dir))
-    产品登记.register(product, name, codes, aliases=aliases or {},
+    # 8) 登记产品：别名取最终功能清单里的显示名
+    resolved_aliases = {
+        code: item["name"] for code, item in catalog["features"].items()
+        if item.get("name")
+    }
+    产品登记.register(product, name, codes, aliases=resolved_aliases,
                      contact=contact)
     print("已登记产品 %r：发证时按名称显示。" % name)
     print()

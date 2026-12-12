@@ -12,7 +12,7 @@ import sys
 import time
 import importlib
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import messagebox, ttk
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # 原则：只操作自己所在目录里的东西，绝不向上翻别人的文件夹。
@@ -57,6 +57,18 @@ CONFIG = _load_json(CONFIG_PATH, "配置.json")
 PRODUCT = CONFIG.get("product", "sandbox")
 TITLE = CONFIG.get("title") or PRODUCT
 CONTACT = str(CONFIG.get("contact") or "").strip()
+FEATURE_INFO = CONFIG.get("feature_info")
+if not isinstance(FEATURE_INFO, dict):
+    FEATURE_INFO = {}
+if not FEATURE_INFO:
+    try:
+        with open(os.path.join(HERE, "功能清单.json"), "r",
+                  encoding="utf-8") as _handle:
+            _catalog = json.load(_handle)
+        if isinstance(_catalog.get("features"), dict):
+            FEATURE_INFO = _catalog["features"]
+    except (OSError, ValueError, TypeError):
+        FEATURE_INFO = {}
 
 # 名字以厂家签名的"产品声明"为准；声明缺失/验不过才退回配置里的标题
 CERTIFICATE = CONFIG.get("certificate")
@@ -74,6 +86,16 @@ DEVICE = Device(PRODUCT, PUBLIC_KEY_PEM, root=DATA_DIR)
 
 def format_date(timestamp):
     return time.strftime("%Y-%m-%d", time.localtime(timestamp))
+
+
+def feature_name(code):
+    item = FEATURE_INFO.get(code) or {}
+    return str(item.get("name") or code)
+
+
+def feature_description(code):
+    item = FEATURE_INFO.get(code) or {}
+    return str(item.get("description") or "")
 
 
 def apply_window_icon(window):
@@ -125,20 +147,30 @@ def feature_rows(status):
     for code in codes:
         if entitlement and code in entitled:
             if code not in available:
-                rows.append({"code": code, "state": "retired", "text": "已下线"})
+                rows.append({"code": code, "name": feature_name(code),
+                             "description": feature_description(code),
+                             "state": "retired", "text": "已下线"})
                 continue
             expiry = int(entitlement.feature_expiry(code) or entitlement.expires_at)
             if expiry <= now:
-                rows.append({"code": code, "state": "expired",
+                rows.append({"code": code, "name": feature_name(code),
+                             "description": feature_description(code),
+                             "state": "expired",
                              "text": "已过期（%s）" % format_date(expiry)})
             elif expiry - now > 20 * 365 * 86400:
-                rows.append({"code": code, "state": "ok", "text": "长期有效"})
+                rows.append({"code": code, "name": feature_name(code),
+                             "description": feature_description(code),
+                             "state": "ok", "text": "长期有效"})
             else:
                 days = max(1, int((expiry - now + 86399) // 86400))
-                rows.append({"code": code, "state": "ok",
+                rows.append({"code": code, "name": feature_name(code),
+                             "description": feature_description(code),
+                             "state": "ok",
                              "text": "剩 %d 天（%s 到期）" % (days, format_date(expiry))})
         else:
-            rows.append({"code": code, "state": "missing", "text": "未开通"})
+            rows.append({"code": code, "name": feature_name(code),
+                         "description": feature_description(code),
+                         "state": "missing", "text": "未开通"})
     return rows
 
 
@@ -174,16 +206,16 @@ def describe_entitlement(entitlement, now=None):
     for name in names:
         expiry = entitlement.feature_expiry(name)
         if expiry is None:
-            lines.append("  %s：未包含" % name)
+            lines.append("  %s：未包含" % feature_name(name))
             continue
         if not entitlement.has(name, now=now):
-            lines.append("  %s：已过期" % name)
+            lines.append("  %s：已过期" % feature_name(name))
             continue
         if expiry - now > 20 * 365 * 86400:
-            lines.append("  %s：永久" % name)
+            lines.append("  %s：永久" % feature_name(name))
         else:
             days = max(0, int((expiry - now + 86399) // 86400))
-            lines.append("  %s：%d 天" % (name, days))
+            lines.append("  %s：%d 天" % (feature_name(name), days))
     lines.append("")
     lines.append("序列号：%s" % entitlement.serial)
     return "\n".join(lines)
@@ -381,26 +413,57 @@ def _show_license_tk(parent=None):
     featurebox = tk.LabelFrame(window, text="功能", padx=8, pady=6)
     featurebox.pack(fill="both", expand=True, padx=18, pady=(8, 6))
 
+    table_frame = tk.Frame(featurebox)
+    table_frame.pack(fill="both", expand=True)
+    table_frame.columnconfigure(0, weight=1)
+    table_frame.rowconfigure(0, weight=1)
+    columns = ("name", "description", "status")
+    style = ttk.Style(window)
+    style.configure("License.Treeview", rowheight=30,
+                    font=("Microsoft YaHei", 10))
+    feature_tree = ttk.Treeview(
+        table_frame, columns=columns, show="headings", height=8,
+        selectmode="browse", style="License.Treeview")
+    feature_tree.heading("name", text="功能")
+    feature_tree.heading("description", text="说明")
+    feature_tree.heading("status", text="状态")
+    feature_tree.column("name", width=260, minwidth=180, stretch=False)
+    feature_tree.column("description", width=400, minwidth=220, stretch=False)
+    feature_tree.column("status", width=440, minwidth=320, stretch=False)
+    for state, color in STATE_COLORS.items():
+        feature_tree.tag_configure(state, foreground=color)
+    feature_tree.grid(row=0, column=0, sticky="nsew")
+    feature_scroll = ttk.Scrollbar(
+        table_frame, orient="vertical", command=feature_tree.yview)
+    feature_scroll.grid(row=0, column=1, sticky="ns")
+    feature_hscroll = ttk.Scrollbar(
+        table_frame, orient="horizontal", command=feature_tree.xview)
+    feature_hscroll.grid(row=1, column=0, sticky="ew")
+    feature_tree.configure(yscrollcommand=feature_scroll.set,
+                           xscrollcommand=feature_hscroll.set)
+    feature_note = tk.Label(featurebox, text="", fg="#666", anchor="w",
+                            justify="left", wraplength=720)
+    feature_note.pack(fill="x", pady=(6, 0))
+
     def refresh():
         status = DEVICE.status()
         info.configure(text=status_line(status))
-        for child in featurebox.winfo_children():
-            child.destroy()
+        for item in feature_tree.get_children():
+            feature_tree.delete(item)
         rows = feature_rows(status)
         for row in rows:
-            line = tk.Frame(featurebox)
-            line.pack(fill="x", pady=1)
-            tk.Label(line, text=row["code"], width=12, anchor="w").pack(side="left")
-            tk.Label(line, text=row["text"], fg=STATE_COLORS[row["state"]],
-                     anchor="w").pack(side="left")
+            name = row["name"]
+            if name != row["code"]:
+                name = "%s（%s）" % (name, row["code"])
+            feature_tree.insert(
+                "", "end", values=(name, row.get("description", ""),
+                                   row["text"]), tags=(row["state"],))
+        notes = []
         if any(row["state"] == "missing" for row in rows):
-            tk.Label(featurebox,
-                     text="如需开通这些功能，把下面的身份码发给厂家。",
-                     fg="#666", anchor="w").pack(fill="x", pady=(6, 0))
+            notes.append("如需开通这些功能，把下面的身份码发给厂家。")
         if any(row["state"] == "retired" for row in rows):
-            tk.Label(featurebox,
-                     text="已下线：新版本里已经没有这个功能，授权到期后自然失效。",
-                     fg="#8a5a00", anchor="w").pack(fill="x", pady=(2, 0))
+            notes.append("已下线：新版本里已经没有这个功能，授权到期后自然失效。")
+        feature_note.configure(text="\n".join(notes))
 
     refresh()
 
@@ -578,15 +641,25 @@ def _show_license_qt(parent, binding):
             rows = feature_rows(status)
             for item in rows:
                 row_widget = widgets.QWidget()
-                row = widgets.QHBoxLayout(row_widget)
+                row = widgets.QVBoxLayout(row_widget)
                 row.setContentsMargins(0, 0, 0, 0)
-                name = widgets.QLabel(item["code"])
-                name.setMinimumWidth(140)
+                top = widgets.QHBoxLayout()
+                name_text = item["name"]
+                if name_text != item["code"]:
+                    name_text = "%s（%s）" % (name_text, item["code"])
+                name = widgets.QLabel(name_text)
+                name.setMinimumWidth(180)
                 value = widgets.QLabel(item["text"])
                 value.setStyleSheet("color: %s;" % STATE_COLORS[item["state"]])
-                row.addWidget(name)
-                row.addWidget(value)
-                row.addStretch(1)
+                top.addWidget(name)
+                top.addWidget(value)
+                top.addStretch(1)
+                row.addLayout(top)
+                if item.get("description"):
+                    desc = widgets.QLabel(item["description"])
+                    desc.setStyleSheet("color: #777;")
+                    desc.setWordWrap(True)
+                    row.addWidget(desc)
                 self.feature_layout.addWidget(row_widget)
             if any(item["state"] == "missing" for item in rows):
                 note = widgets.QLabel("如需开通这些功能，把上面的身份码发给厂家。")

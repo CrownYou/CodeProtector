@@ -159,6 +159,7 @@ import 示例  # noqa: E402
 import 密钥  # noqa: E402
 import 发证  # noqa: E402
 import 打包  # noqa: E402
+import 功能元数据  # noqa: E402
 import csharp_pack  # noqa: E402
 import alias_ui  # noqa: E402
 import key_password_ui  # noqa: E402
@@ -253,6 +254,7 @@ class PackTab(ttk.Frame):
         self.features = []
         self.candidates = []
         self.aliases = {}
+        self.feature_info = {}
         self.feature_count_var = tk.StringVar(value="已选择功能：0 个")
         self.main_var = tk.StringVar()
         self.name_var = tk.StringVar()
@@ -303,6 +305,7 @@ class PackTab(ttk.Frame):
             self.features = []
             self.candidates = []
             self.aliases = {}
+            self.feature_info = {}
             self.feature_count_var.set("已选择功能：0 个")
             self.tree.delete(*self.tree.get_children())
             self.cand_list.delete("0", "end")
@@ -357,12 +360,12 @@ class PackTab(ttk.Frame):
 
         self.scan_button = None  # 在功能表格右侧的按钮组里创建
 
-        box = ttk.LabelFrame(self, text="收费功能（代号 / 别名 / 文件）", padding=8)
+        box = ttk.LabelFrame(self, text="收费功能（代号 / 显示名 / 文件）", padding=8)
         box.pack(fill="both", expand=False)
         self.tree = ttk.Treeview(box, columns=("code", "alias", "file"),
                                  show="headings", height=4)
         self.tree.heading("code", text="代号")
-        self.tree.heading("alias", text="别名")
+        self.tree.heading("alias", text="显示名")
         self.tree.heading("file", text="文件")
         self.tree.column("code", width=130)
         self.tree.column("alias", width=170)
@@ -460,8 +463,9 @@ class PackTab(ttk.Frame):
             "已选择功能：%d 个" % len(self.features))
         self.tree.delete(*self.tree.get_children())
         for code, filename in self.features:
+            info = self.feature_info.get(code) or {}
             self.tree.insert("", "end", values=(
-                code, self.aliases.get(code, ""), filename))
+                code, info.get("name", "") or self.aliases.get(code, ""), filename))
         self.cand_list.delete(0, "end")
         for filename in self.candidates:
             self.cand_list.insert("end", filename)
@@ -487,12 +491,22 @@ class PackTab(ttk.Frame):
             return
         self.features = list(features)
         self.candidates = list(candidates)
+        program_dir = os.path.dirname(main)
+        self.feature_info = {}
+        for code, filename in self.features:
+            path = 打包.source_file(program_dir, filename)
+            if path:
+                item = 功能元数据.python_metadata(path)
+                if item:
+                    self.feature_info[code] = item
         product = 打包.product_id(self.name_var.get().strip())
         self.aliases = alias_ui.load_aliases(
             product, [code for code, _filename in features])
         self.refresh()
         self.log("扫描完成：%d 个收费功能，%d 个未识别文件"
                  % (len(features), len(candidates)))
+        if self.feature_info:
+            self.log("从源码读取到 %d 个功能名称" % len(self.feature_info))
         for problem in problems:
             self.log("  ✗ %s" % problem)
 
@@ -503,9 +517,13 @@ class PackTab(ttk.Frame):
         rows = [(code, filename) for code, filename in self.features]
         product_name = self.name_var.get().strip() or "（未填）"
         note = ("别名按产品名称保存。当前产品：%s。\n"
-                "重新打开工具时，产品名称一致才能自动读回这里的别名。"
+                "源码里已有名称时以源码为准；这里会先填入源码名称。"
                 % product_name)
-        result = alias_ui.ask(self, rows, self.aliases, "别名管理", note)
+        initial_aliases = dict(self.aliases)
+        for code, info in self.feature_info.items():
+            if info.get("name"):
+                initial_aliases[code] = info["name"]
+        result = alias_ui.ask(self, rows, initial_aliases, "别名管理", note)
         if result is None:
             return
         self.aliases = result
@@ -583,7 +601,10 @@ class PackTab(ttk.Frame):
         if not selection:
             return
         for item in selection:
-            code, filename = self.tree.item(item, "values")
+            values = self.tree.item(item, "values")
+            if len(values) < 2:
+                continue
+            code, filename = values[0], values[-1]
             self.features = [pair for pair in self.features
                              if not (pair[0] == code and pair[1] == filename)]
             self.candidates.append(filename)
@@ -631,7 +652,7 @@ class PackTab(ttk.Frame):
             messagebox.showerror("不能生成", str(error))
             return
         issuer, _resolved, _status, _detail = 密钥.load_issuer(
-            product, private_path, password=password)
+            product, private_path, password=password, allow_mismatch=True)
         self.key_var.set(private_path)
         self.key_password_var.set(password)
         密钥.bind_public(product, 密钥.remember_public(name, issuer))
@@ -661,11 +682,23 @@ class PackTab(ttk.Frame):
             return
         try:
             issuer, resolved, status, detail = 密钥.load_issuer(
-            product, key_path, password=self.key_password_var.get())
+                product, key_path, password=self.key_password_var.get(),
+                allow_mismatch=True)
         except ValueError as error:
             messagebox.showerror("私钥有问题", str(error))
             return
-        if status in ("unbound", "missing"):
+        if status in ("mismatch", "missing"):
+            if not messagebox.askyesno(
+                    "换绑公钥",
+                    "这把私钥和当前绑定的公钥不是同一套。\n\n"
+                    "换绑后，旧公钥签发的授权码将无法用新启动器验证；\n"
+                    "旧客户需要用新私钥重新签发授权码。\n\n"
+                    "确认用这把私钥换绑并继续？",
+                    parent=self):
+                return
+            密钥.bind_public(product, 密钥.remember_public(name, issuer))
+            self.log("已换绑公钥：%s" % name)
+        elif status in ("unbound", "missing"):
             密钥.bind_public(product, 密钥.remember_public(name, issuer))
             self.log("已自动绑定公钥")
         target = self.build_var.get().strip() or 打包.default_build(main, name)

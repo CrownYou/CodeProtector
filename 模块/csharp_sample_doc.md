@@ -98,7 +98,8 @@ lib/UI.cs            免费/收费功能共用的界面渲染
   @@NAME@@.dll            主程序集（LCA1 加密，不能直接运行）
   @@NAME@@.deps.json      主程序依赖清单（运行时需要）
   @@NAME@@.runtimeconfig.json
-  配置.json               产品标识、产品声明、主程序名、功能 DLL 映射
+  配置.json               产品标识、产品声明、主程序名、功能 DLL 映射、功能清单
+  功能清单.json           客户看到的显示名和说明（加壳时从源码生成）
   dll/
     Feature.<功能类前缀>.dll.bin  每个收费功能的加密 DLL
   授权/
@@ -120,6 +121,7 @@ lib/UI.cs            免费/收费功能共用的界面渲染
 | `说明.txt` | 生成器写的上手说明 | 生成器生成，可改 |
 | `开发文档.md` | 本文档 | 生成器生成；新增功能后建议重新生成 |
 | `配置.json` | 运行时加密文件映射 | 加壳工具生成，**不要手改** |
+| `功能清单.json` | 客户看到的显示名、说明、分组 | 加壳工具从源码生成 |
 | `启动器.exe` | 验授权、解密主程序、按需解密功能 DLL | 加壳工具生成 |
 | `授权查看.cmd` | 查看授权、复制身份码、粘贴新授权码 | 加壳工具生成 |
 | `license.dat` | 客户机器上的授权状态 | 客户激活时生成 |
@@ -623,6 +625,41 @@ statusLabel.ForeColor = LicenseShellApi.RemainingSeconds("report") <= 0
 > 如果主程序没有通过启动器运行，所有接口会安全返回 `false`、`0` 或 `"未通过启动器运行"`。
 > `ShowLicenseStatus` 在业务进程内以模态窗口打开，不再启动第二个查看器进程。
 
+### 4.3.9 功能名称写在功能源码里
+
+功能类上写：
+
+```csharp
+using System.ComponentModel;
+
+[DisplayName("导出 Excel")]
+[Description("把当前账本导出为 .xlsx")]
+public sealed class ExportFeature
+{
+    ...
+}
+```
+
+加壳扫描时从 `.cs` 源码读取：
+
+```text
+DisplayName / DisplayNameAttribute
+Description / DescriptionAttribute
+```
+
+然后自动生成 `功能清单.json`，客户端查看器显示：
+
+```text
+导出 Excel
+把当前账本导出为 .xlsx
+```
+
+- 不用再维护单独的别名 JSON；
+- 源码里没有写名称的老功能，按旧别名、常见代号预设、代号美化兜底；
+- 源码元数据优先于旧别名，改了代码里的名字，下次加壳就会更新；
+- 只有编译后的 DLL、没有 `.cs` 源码时，读取不到源码元数据，会走兜底；
+- 显示名只影响界面，不影响授权代号、签名和授权匹配。
+
 ## 4.4 `Feature.<功能类前缀>/Feature.<功能类前缀>.csproj`
 
 ```xml
@@ -901,6 +938,7 @@ dotnet run --project "@@NAME@@/@@NAME@@.csproj"
 | 功能到期 | 授权 1 天，隔天启动 | 临期/到期提示；收费按钮失败 |
 | 授权查看器 | 双击 `授权查看.cmd` | 看到功能、剩余天数、到期日 |
 | 业务内授权窗口 | 主窗体点「授权状态 / 续期」 | 当前 WinForms 程序内弹出，不另开查看器 |
+| 功能名称 | 加壳扫描 | 自动读取 `[DisplayName]`，查看器显示中文名和说明 |
 | 新增功能 | 建工程、加引用、加按钮、扫描、发证 | 新按钮按预期工作 |
 
 ### 8.2 手动测试免费/收费
@@ -1117,6 +1155,7 @@ dotnet run --project "@@NAME@@/@@NAME@@.csproj"
 - 未授权收费按钮只写错误日志，不崩溃；
 - 授权后对应按钮成功；
 - `授权查看.cmd` 能看到功能；
+- `授权查看.cmd` 和主程序内的授权窗口显示 `[DisplayName]` 中文名和说明；
 - `dll/` 有对应 `.bin`；
 - 直接 `dotnet @@NAME@@.dll` 报 BadImageFormat。
 
@@ -1140,6 +1179,8 @@ PACKED_FEATURES=dll/Feature.<功能类前缀>.dll.bin
 LAUNCHER=启动器.exe
 VIEWER=授权查看.cmd
 VIEWER_IN_APP=LicenseShellApi.ShowLicenseStatus(owner)
+FEATURE_META=[DisplayName] / [Description]
+FEATURE_CATALOG=功能清单.json
 ```
 
 ---

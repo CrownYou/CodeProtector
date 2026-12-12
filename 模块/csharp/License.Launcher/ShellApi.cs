@@ -13,18 +13,22 @@ public static class ShellApi
     private static string _title = "";
     private static string _contact = "";
     private static IReadOnlyList<string> _features = Array.Empty<string>();
+    private static IReadOnlyDictionary<string, FeatureInfo> _featureInfo =
+        new Dictionary<string, FeatureInfo>();
 
     public static void Attach(LicenseClient client)
         => Attach(client, "授权状态", Array.Empty<string>(), "");
 
     public static void Attach(LicenseClient client, string title,
-        IEnumerable<string>? features = null, string contact = "")
+        IEnumerable<string>? features = null, string contact = "",
+        IReadOnlyDictionary<string, FeatureInfo>? featureInfo = null)
     {
         _client = client;
         _title = string.IsNullOrWhiteSpace(title) ? "授权状态" : title;
         _contact = contact ?? "";
         _features = (features ?? Array.Empty<string>()).Distinct(
             StringComparer.OrdinalIgnoreCase).ToList();
+        _featureInfo = featureInfo ?? new Dictionary<string, FeatureInfo>();
     }
 
     public static bool IsViewerAvailable() => _client is not null;
@@ -37,7 +41,8 @@ public static class ShellApi
     {
         var client = _client;
         if (client is null) return false;
-        using var form = new LicenseStatusForm(client, _title, _features, _contact)
+        using var form = new LicenseStatusForm(client, _title, _features, _contact,
+            _featureInfo)
         {
             StartPosition = FormStartPosition.CenterParent,
             ShowInTaskbar = false

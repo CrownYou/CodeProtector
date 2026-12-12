@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using LicenseCore;
 
 namespace LicenseLauncher;
 
@@ -10,6 +11,7 @@ internal sealed class LauncherConfig
     public string main { get; set; } = "";
     public string contact { get; set; } = "";
     public Dictionary<string, ModuleEntry> modules { get; set; } = new();
+    public Dictionary<string, FeatureInfo> feature_info { get; set; } = new();
 
     public static LauncherConfig Load(string path)
     {

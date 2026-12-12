@@ -31,7 +31,7 @@ class AliasDialog(tk.Toplevel):
         self.result = None
         self.variables = {}
         ttk.Label(
-            self, text="给功能代号设置中文别名，发证时会显示「别名（代号）」：",
+            self, text="源码里已有名称时以源码为准；这里只给没有源码元数据的老功能兜底：",
             foreground="#666").grid(
             row=0, column=0, columnspan=3, sticky="w", padx=12, pady=(12, 4))
         start_row = 1
