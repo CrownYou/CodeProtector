@@ -611,7 +611,7 @@ class CSharpPackTab(ttk.Frame):
         for code, assembly, filename in self.features:
             info = self.feature_info.get(code) or {}
             self.tree.insert("", "end", values=(
-                code, info.get("name", "") or self.aliases.get(code, ""), filename))
+                code, self.aliases.get(code) or info.get("name", ""), filename))
         self.cand_list.delete(0, "end")
         for assembly, filename in self.candidates:
             self.cand_list.insert("end", "%s  -  %s" % (assembly, filename))
@@ -647,9 +647,12 @@ class CSharpPackTab(ttk.Frame):
         selection = self.tree.selection()
         if not selection:
             return
-        remove = {int(self.tree.index(item)) for item in selection}
-        self.features = [item for index, item in enumerate(self.features)
-                         if index not in remove]
+        remove = sorted({int(self.tree.index(item)) for item in selection},
+                        reverse=True)
+        for index in remove:
+            _code, assembly, filename = self.features.pop(index)
+            self.candidates.append((assembly, filename))
+        self.candidates.sort()
         self._refresh_lists()
 
     def _add_module(self, assembly, filename):
@@ -668,6 +671,8 @@ class CSharpPackTab(ttk.Frame):
             messagebox.showwarning("重复", "这个 DLL 已经登记为功能。")
             return
         self.features.append((code, assembly, filename))
+        self.candidates = [item for item in self.candidates
+                           if item != (assembly, filename)]
         self._refresh_lists()
 
     def add_feature(self):
@@ -866,7 +871,8 @@ class CSharpPackTab(ttk.Frame):
                                      aliases=dict(self.aliases),
                                      app_info=dict(self.app_info),
                                      password=password,
-                                     contact=self.contact_var.get().strip()),
+                                     contact=self.contact_var.get().strip(),
+                                     metadata_source=self.main_var.get().strip()),
             self._pack_done, self._pack_failed)
 
     def _pack_done(self, result):

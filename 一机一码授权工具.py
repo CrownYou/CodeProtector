@@ -465,7 +465,7 @@ class PackTab(ttk.Frame):
         for code, filename in self.features:
             info = self.feature_info.get(code) or {}
             self.tree.insert("", "end", values=(
-                code, info.get("name", "") or self.aliases.get(code, ""), filename))
+                code, self.aliases.get(code) or info.get("name", ""), filename))
         self.cand_list.delete(0, "end")
         for filename in self.candidates:
             self.cand_list.insert("end", filename)

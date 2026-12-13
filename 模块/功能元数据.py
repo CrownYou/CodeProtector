@@ -18,13 +18,13 @@
 
 ``name`` 的来源顺序：
 
-1. 功能源码元数据里的名字，``source`` 为 ``code``；
-2. 人工别名 ``aliases``，``source`` 为 ``alias``；
+1. 人工别名 ``aliases``，``source`` 为 ``alias``；
+2. 功能源码元数据里的名字，``source`` 为 ``code``；
 3. ``COMMON_NAMES`` 常见代号表，``source`` 为 ``preset``；
 4. 代号美化后的结果，``source`` 为 ``fallback``。
 
-源码是唯一源头；旧别名只给没写元数据的老功能兜底，避免旧别名
-把程序员后来改的名字又改回去。
+手动别名优先，方便已经发出去的产品改客户看到的名称；源码名字是
+默认值，没有人工别名时才使用。
 
 ``description`` / ``group`` 只从源码元数据里取，不编造；没有就写空字符串。
 源码元数据只做 AST / 文本解析，不 import、不 exec、不编译，所以读带
@@ -402,10 +402,10 @@ def build_catalog(codes, metadata=None, aliases=None) -> dict:
         alias = _text(aliases.get(code))
         preset = COMMON_NAMES.get(code) or COMMON_NAMES.get(code.lower())
 
-        if meta_name:
-            name, source = meta_name, "code"
-        elif alias:
+        if alias:
             name, source = alias, "alias"
+        elif meta_name:
+            name, source = meta_name, "code"
         elif preset:
             name, source = preset, "preset"
         else:

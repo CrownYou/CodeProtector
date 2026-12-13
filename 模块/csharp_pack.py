@@ -193,8 +193,13 @@ def write_config(output, product, title, certificate, main_dll, modules,
 
 
 def pack(project, name, private_key, output, module_files, publish=True,
-         aliases=None, app_info=None, password=None, contact=None):
-    """module_files: [(code, assembly, path)]；完成绿色包输出。"""
+         aliases=None, app_info=None, password=None, contact=None,
+         metadata_source=None):
+    """module_files: [(code, assembly, path)]；完成绿色包输出。
+
+    metadata_source 指向原始项目目录，用于读取 [DisplayName]/[Description]。
+    project 可能是扫描时生成的发布目录，里面没有 .cs 源码。
+    """
     issuer, _resolved, status, _detail = 密钥.load_issuer(
         product_id(name), private_key, password=password)
     product = issuer.product
@@ -262,8 +267,10 @@ def pack(project, name, private_key, output, module_files, publish=True,
             os.remove(main_pdb)
         # 功能清单：源码元数据优先，旧别名只给老功能兜底
         metadata = {}
+        source_for_meta = metadata_source or project
         for code, assembly, _path in module_files:
-            source_cs = 功能元数据.csharp_source_for(project, assembly, code)
+            source_cs = 功能元数据.csharp_source_for(
+                source_for_meta, assembly, code)
             if source_cs:
                 item = 功能元数据.csharp_metadata(source_cs)
                 if item:
